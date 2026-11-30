@@ -651,6 +651,17 @@
     </div>
     <label>객관식 시험</label>
     <input type="number" id="quizScore" placeholder="점수 입력 (예: 85)">
+    <div id="retestBox" style="display:none; margin-top:8px; padding:10px 12px; border-radius:12px; background:#FFF4F0; border:1px solid #F5C6B8;">
+      <div style="font-size:14px; color:#B4532A; margin-bottom:8px;">80점 미만이에요. 재시험을 볼까요?</div>
+      <div class="toggle-pair">
+        <button class="fail" id="retest_yes">🔁 재시험</button>
+        <button class="pass" id="retest_no">재시험 없음</button>
+      </div>
+      <div id="retestDateRow" style="display:none; margin-top:8px;">
+        <label style="margin-top:0;">재시험 날짜 (선택)</label>
+        <input type="date" id="retestDate">
+      </div>
+    </div>
   </div>
 
   </div>
@@ -2488,6 +2499,7 @@ function resetRecordForm(){
   conceptResult = '';
   renderConceptToggle();
   document.getElementById('quizScore').value = '';
+  setRetest(false, '');
   ['absentDate','absentTime','absentEndTime','makeupDate','makeupTime','makeupEndTime','makeupClassTime','makeupClassEndTime'].forEach(id=>document.getElementById(id).value='');
   updateDateDisplay('absent');
   updateDateDisplay('makeup');
@@ -2545,7 +2557,7 @@ function selectStudent(name){
     document.getElementById('commonNoticeText').value = existing['알림장내용'] || '';
     conceptResult = existing['개념암기결과'] || '';
     renderConceptToggle();
-    document.getElementById('quizScore').value = existing['객관식점수'] || '';
+    { const q = parseQuiz(existing['객관식점수']); document.getElementById('quizScore').value = q.score; setRetest(q.retest, q.date); }
     document.getElementById('absentDate').value = toDateInputValue(existing['결석일자']);
     document.getElementById('makeupDate').value = toDateInputValue(existing['보강일자']);
     document.getElementById('makeupTime').value = toTimeInputValue(existing['보강시간']);
@@ -2965,7 +2977,7 @@ function buildNoticeContent(){
   let examParts = [];
   if(conceptResult) examParts.push(`개념암기 ${conceptResult}`);
   const qs = document.getElementById('quizScore').value.trim();
-  if(qs) examParts.push(`객관식 ${qs}점`);
+  if(qs) examParts.push(`객관식 ${qs}점` + retestText());
   const examLine = examParts.length ? `(${examParts.join(' · ')})` : '';
   return [common, personal, examLine].filter(Boolean).join(' ');
 }
@@ -2987,6 +2999,53 @@ document.getElementById('copy_homework').addEventListener('input', function(){
 ['homeworkText','commonNoticeText','personalNoteText','quizScore'].forEach(id=>{
   document.getElementById(id).addEventListener('input', updateCopyPreview);
 });
+
+// ---------------- 80점 미만 재시험 ----------------
+var RETEST_CUT = 80;
+var retestOn = false;
+function fmtMD(d){ const m = String(d||'').match(/(\d{4})-(\d{2})-(\d{2})/); return m ? (+m[2]) + '/' + (+m[3]) : String(d||''); }
+function retestText(){
+  if(!retestOn) return '';
+  const d = document.getElementById('retestDate').value;
+  return ` → ${RETEST_CUT}점 미만 재시험` + (d ? ` ${fmtMD(d)}` : '');
+}
+// 시트 객관식점수 칸: "72" 또는 "72 재시험" 또는 "72 재시험 2026-12-02"
+function quizCell(){
+  const qs = document.getElementById('quizScore').value.trim();
+  if(!qs || !retestOn) return qs;
+  const d = document.getElementById('retestDate').value;
+  return qs + ' 재시험' + (d ? ' ' + d : '');
+}
+function parseQuiz(v){
+  const t = String(v == null ? '' : v).trim();
+  const n = t.match(/^-?\d+(\.\d+)?/);
+  const d = t.match(/\d{4}-\d{2}-\d{2}/);
+  return { score: n ? n[0] : '', retest: /재시험/.test(t), date: d ? d[0] : '' };
+}
+function fmtQuiz(v){
+  const q = parseQuiz(v);
+  if(!q.score) return String(v||'-') + '점';
+  return q.score + '점' + (q.retest ? ` <b style="color:#B4532A;">🔁 재시험${q.date ? ' ' + fmtMD(q.date) : ''}</b>` : '');
+}
+function setRetest(on, date){
+  retestOn = !!on;
+  document.getElementById('retestDate').value = date || '';
+  renderRetest();
+}
+function renderRetest(){
+  const v = document.getElementById('quizScore').value.trim();
+  const low = v !== '' && !isNaN(parseFloat(v)) && parseFloat(v) < RETEST_CUT;
+  if(!low && retestOn && v !== '') retestOn = false;
+  document.getElementById('retestBox').style.display = (low || retestOn) ? '' : 'none';
+  document.getElementById('retest_yes').classList.toggle('on', retestOn);
+  document.getElementById('retest_no').classList.toggle('on', low && !retestOn);
+  document.getElementById('retestDateRow').style.display = retestOn ? '' : 'none';
+}
+document.getElementById('quizScore').addEventListener('input', ()=>{ renderRetest(); updateCopyPreview(); });
+document.getElementById('retest_yes').addEventListener('click', ()=>{ retestOn = true; renderRetest(); updateCopyPreview(); });
+document.getElementById('retest_no').addEventListener('click', ()=>{ retestOn = false; renderRetest(); updateCopyPreview(); });
+document.getElementById('retestDate').addEventListener('input', updateCopyPreview);
+document.getElementById('retestDate').addEventListener('change', updateCopyPreview);
 document.querySelectorAll('[data-copy]').forEach(btn=>{
   btn.addEventListener('click', ()=>{
     const el = document.getElementById(btn.dataset.copy);
@@ -3064,7 +3123,7 @@ document.getElementById('saveRecordBtn').addEventListener('click', async ()=>{
     homework: document.getElementById('homeworkText').value.trim(),
     noticeContent: buildNoticeContent(),
     conceptResult,
-    quizScore: document.getElementById('quizScore').value,
+    quizScore: quizCell(),
     absentDate: document.getElementById('absentDate').value,
     makeupDate: document.getElementById('makeupDate').value,
     makeupTime: document.getElementById('makeupTime').value,
@@ -3143,7 +3202,7 @@ document.getElementById('shareBtn').addEventListener('click', async ()=>{
   let examParts = [];
   if(conceptResult) examParts.push(`개념암기 ${conceptResult}`);
   const qs = document.getElementById('quizScore').value.trim();
-  if(qs) examParts.push(`객관식 ${qs}점`);
+  if(qs) examParts.push(`객관식 ${qs}점` + retestText());
   if(examParts.length) lines.push(`시험 결과: ${examParts.join(' · ')}`);
   if(absent) lines.push(`결석일자: ${absent}${timeRangeText(document.getElementById('absentTime').value, document.getElementById('absentEndTime').value)}`);
   const mct = document.getElementById('makeupClassTime').value;
@@ -5755,7 +5814,7 @@ function renderStudentHistory(name, keep){
             ${r['오늘과제'] ? '과제: ' + escapeHtml(r['오늘과제']) + '<br>' : ''}
             ${r['알림장내용'] ? '<span style="opacity:.85;">알림장: ' + escapeHtml(r['알림장내용']) + '</span><br>' : ''}
             ${r['선생님전달사항'] ? '<span style="color:#6B4FA0;">개별 문구: ' + escapeHtml(r['선생님전달사항']) + '</span><br>' : ''}
-            ${(r['개념암기결과'] || r['객관식점수']) ? `개념암기 ${r['개념암기결과']||'-'} / 객관식 ${r['객관식점수']||'-'}점` : ''}
+            ${(r['개념암기결과'] || r['객관식점수']) ? `개념암기 ${r['개념암기결과']||'-'} / 객관식 ${r['객관식점수'] ? fmtQuiz(r['객관식점수']) : '-점'}` : ''}
             ${r['결석일자'] ? '<br>결석: ' + fmtDT(r['결석일자']) : ''}
             ${r['보강일자'] ? ' / 보강: ' + fmtDT(r['보강일자']) + (r['보강시간'] ? ' ' + fmtDT(r['보강시간']) : '') : ''}
           </div>

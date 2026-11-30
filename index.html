@@ -2506,7 +2506,7 @@ function resetRecordForm(){
   renderConceptToggle();
   document.getElementById('quizScore').value = '';
   try{ lowScoreMode = localStorage.getItem('lowScoreMode') || 'show'; }catch(e){ lowScoreMode = 'show'; }
-  setRetest(false, '');
+  setRetest(false, '', false);
   ['absentDate','absentTime','absentEndTime','makeupDate','makeupTime','makeupEndTime','makeupClassTime','makeupClassEndTime'].forEach(id=>document.getElementById(id).value='');
   updateDateDisplay('absent');
   updateDateDisplay('makeup');
@@ -2564,7 +2564,7 @@ function selectStudent(name){
     document.getElementById('commonNoticeText').value = existing['알림장내용'] || '';
     conceptResult = existing['개념암기결과'] || '';
     renderConceptToggle();
-    { const q = parseQuiz(existing['객관식점수']); document.getElementById('quizScore').value = q.score; lowScoreMode = q.hidden ? 'hide' : 'show'; setRetest(q.retest, q.date); }
+    { const q = parseQuiz(existing['객관식점수']); document.getElementById('quizScore').value = q.score; lowScoreMode = q.hidden ? 'hide' : 'show'; setRetest(q.retest, q.date, !!q.score); }
     document.getElementById('absentDate').value = toDateInputValue(existing['결석일자']);
     document.getElementById('makeupDate').value = toDateInputValue(existing['보강일자']);
     document.getElementById('makeupTime').value = toTimeInputValue(existing['보강시간']);
@@ -3053,14 +3053,25 @@ function fmtQuiz(v){
   if(!q.score) return String(v||'-') + '점';
   return q.score + '점' + (q.retest ? ` <b style="color:#B4532A;">🔁 재시험${q.date ? ' ' + fmtMD(q.date) : ''}</b>` : '') + (q.hidden ? ' <span style="opacity:.7;">(알림장 점수 숨김)</span>' : '');
 }
-function setRetest(on, date){
+// 재시험 선택·날짜도 바꾸기 전까지 다른 학생에게 그대로 (이 기기에 기억)
+var retestDecided = false;
+function lsGet(k){ try{ return localStorage.getItem(k) || ''; }catch(e){ return ''; } }
+function lsSet(k, v){ try{ localStorage.setItem(k, v); }catch(e){} }
+function todayIso(){ const d = new Date(Date.now() + 9*3600e3); return d.toISOString().slice(0,10); }
+function setRetest(on, date, decided){
   retestOn = !!on;
+  retestDecided = !!decided;
   document.getElementById('retestDate').value = date || '';
   renderRetest();
 }
 function renderRetest(){
   const v = document.getElementById('quizScore').value.trim();
   const low = v !== '' && !isNaN(parseFloat(v)) && parseFloat(v) < RETEST_CUT;
+  if(low && !retestDecided){
+    retestOn = lsGet('retestPref') === 'yes';
+    const dp = lsGet('retestDatePref'), di = document.getElementById('retestDate');
+    if(retestOn && !di.value && dp && dp >= todayIso()) di.value = dp;
+  }
   if(!low && retestOn && v !== '') retestOn = false;
   document.getElementById('retestBox').style.display = (low || retestOn) ? '' : 'none';
   document.getElementById('retest_yes').classList.toggle('on', retestOn);
@@ -3072,10 +3083,11 @@ function renderRetest(){
   if(pv) pv.textContent = low ? '알림장에는 → ' + quizNoticeText(v) : '';
 }
 document.getElementById('quizScore').addEventListener('input', ()=>{ renderRetest(); updateCopyPreview(); });
-document.getElementById('retest_yes').addEventListener('click', ()=>{ retestOn = true; renderRetest(); updateCopyPreview(); });
-document.getElementById('retest_no').addEventListener('click', ()=>{ retestOn = false; renderRetest(); updateCopyPreview(); });
-document.getElementById('retestDate').addEventListener('input', ()=>{ renderRetest(); updateCopyPreview(); });
-document.getElementById('retestDate').addEventListener('change', ()=>{ renderRetest(); updateCopyPreview(); });
+document.getElementById('retest_yes').addEventListener('click', ()=>{ retestOn = true; retestDecided = true; lsSet('retestPref','yes'); renderRetest(); updateCopyPreview(); });
+document.getElementById('retest_no').addEventListener('click', ()=>{ retestOn = false; retestDecided = true; lsSet('retestPref','no'); renderRetest(); updateCopyPreview(); });
+function onRetestDate(){ lsSet('retestDatePref', document.getElementById('retestDate').value); retestDecided = true; renderRetest(); updateCopyPreview(); }
+document.getElementById('retestDate').addEventListener('input', onRetestDate);
+document.getElementById('retestDate').addEventListener('change', onRetestDate);
 document.querySelectorAll('[data-copy]').forEach(btn=>{
   btn.addEventListener('click', ()=>{
     const el = document.getElementById(btn.dataset.copy);

@@ -653,11 +653,16 @@
     <input type="number" id="quizScore" placeholder="점수 입력 (예: 85)">
     <div id="retestBox" style="display:none; margin-top:8px; padding:10px 12px; border-radius:12px; background:#FFF4F0; border:1px solid #F5C6B8;">
       <div style="font-size:14px; color:#B4532A; margin-bottom:2px;">80점 미만이에요. 재시험을 볼까요?</div>
-      <div class="hint" id="retestModeHint" style="margin:0 0 8px;"></div>
+      <div class="hint" style="margin:0 0 8px;">알림장에 점수를 보여줄지도 골라 주세요</div>
       <div class="toggle-pair">
         <button class="fail" id="retest_yes">🔁 재시험</button>
         <button class="pass" id="retest_no">재시험 없음</button>
       </div>
+      <div class="toggle-pair" style="margin-top:8px;">
+        <button class="pass" id="score_show">점수 공개</button>
+        <button class="fail" id="score_hide">점수 숨기기</button>
+      </div>
+      <div class="hint" id="scoreHidePreview" style="margin:4px 0 0;"></div>
       <div id="retestDateRow" style="display:none; margin-top:8px;">
         <label style="margin-top:0;">재시험 날짜 (선택)</label>
         <input type="date" id="retestDate">
@@ -987,13 +992,6 @@
     <button class="btn primary" id="pw_save" style="margin-top:10px;">비밀번호 변경</button>
     <p class="hint">비밀번호는 구글 시트(Apps Script)에서도 확인합니다. 그래서 웹앱 주소를 아는 사람도 비밀번호 없이는 학생 기록을 볼 수 없습니다. 새 버전을 배포한 뒤 처음 입력한 비밀번호가 서버 비밀번호가 되고, 여기서 바꾸면 모든 기기에 적용됩니다. 한 번 맞게 입력하면 로그아웃하기 전까지 이 기기에서는 다시 묻지 않습니다.</p>
     <button class="btn ghost" id="logoutBtn" style="margin-top:10px;">로그아웃</button>
-  </div>
-  <div class="block">
-    <div class="block-title"><span class="n c-coral">📝</span>80점 미만 점수 공개</div>
-    <p class="hint" style="margin:0 0 8px;">객관식 점수가 80점 미만일 때 알림장 문구와 공유용 복사 글에 점수를 보여줄지 정합니다. 구글 시트 기록과 학생 관리 화면에는 항상 점수가 남습니다.</p>
-    <label style="display:flex; gap:8px; align-items:flex-start; margin:6px 0; font-weight:normal;"><input type="radio" name="lowScoreMode" value="show" style="width:auto; margin-top:3px;"> <span>점수 공개 <span class="hint" style="display:block; margin:2px 0 0;">예: (객관식 72점 → 80점 미만 재시험 12/2)</span></span></label>
-    <label style="display:flex; gap:8px; align-items:flex-start; margin:6px 0; font-weight:normal;"><input type="radio" name="lowScoreMode" value="hide" style="width:auto; margin-top:3px;"> <span>점수 숨기기 <span class="hint" style="display:block; margin:2px 0 0;">예: (80점 미만 재시험 12/2)</span></span></label>
-    <p class="hint" id="lowScoreStatus" style="margin-top:6px;"></p>
   </div>
   <div class="block">
     <div class="block-title"><span class="n c-violet">💬</span>알림장 자주 쓰는 문구</div>
@@ -2507,6 +2505,7 @@ function resetRecordForm(){
   conceptResult = '';
   renderConceptToggle();
   document.getElementById('quizScore').value = '';
+  try{ lowScoreMode = localStorage.getItem('lowScoreMode') || 'show'; }catch(e){ lowScoreMode = 'show'; }
   setRetest(false, '');
   ['absentDate','absentTime','absentEndTime','makeupDate','makeupTime','makeupEndTime','makeupClassTime','makeupClassEndTime'].forEach(id=>document.getElementById(id).value='');
   updateDateDisplay('absent');
@@ -2565,7 +2564,7 @@ function selectStudent(name){
     document.getElementById('commonNoticeText').value = existing['알림장내용'] || '';
     conceptResult = existing['개념암기결과'] || '';
     renderConceptToggle();
-    { const q = parseQuiz(existing['객관식점수']); document.getElementById('quizScore').value = q.score; setRetest(q.retest, q.date); }
+    { const q = parseQuiz(existing['객관식점수']); document.getElementById('quizScore').value = q.score; lowScoreMode = q.hidden ? 'hide' : 'show'; setRetest(q.retest, q.date); }
     document.getElementById('absentDate').value = toDateInputValue(existing['결석일자']);
     document.getElementById('makeupDate').value = toDateInputValue(existing['보강일자']);
     document.getElementById('makeupTime').value = toTimeInputValue(existing['보강시간']);
@@ -3012,7 +3011,7 @@ document.getElementById('copy_homework').addEventListener('input', function(){
 var RETEST_CUT = 80;
 var retestOn = false;
 function fmtMD(d){ const m = String(d||'').match(/(\d{4})-(\d{2})-(\d{2})/); return m ? (+m[2]) + '/' + (+m[3]) : String(d||''); }
-// 80점 미만 점수 공개 설정: 'show' | 'hide' (구글 시트 설정 + 이 기기)
+// 80점 미만 점수 공개: 기록마다 선택 ('show' | 'hide'), 새 기록은 지난번 선택으로 시작
 var lowScoreMode = 'show';
 try{ lowScoreMode = localStorage.getItem('lowScoreMode') || 'show'; }catch(e){}
 function quizNoticeText(qs){
@@ -3023,31 +3022,13 @@ function quizNoticeText(qs){
   }
   return `객관식 ${qs}점` + retestText();
 }
-function renderLowScoreSetting(){
-  document.querySelectorAll('input[name=lowScoreMode]').forEach(r=>{ r.checked = (r.value === lowScoreMode); });
-  const hint = document.getElementById('retestModeHint');
-  if(hint) hint.textContent = lowScoreMode === 'hide' ? '알림장에는 점수 없이 "80점 미만 재시험"으로 나가요 (설정에서 변경)' : '알림장에 점수가 함께 나가요 (설정에서 숨길 수 있어요)';
+function setScoreMode(m, remember){
+  lowScoreMode = m === 'hide' ? 'hide' : 'show';
+  if(remember){ try{ localStorage.setItem('lowScoreMode', lowScoreMode); }catch(e){} }
+  renderRetest(); updateCopyPreview();
 }
-function applyLowScoreFromServer(){
-  const v = DATA && DATA.settings && DATA.settings.lowScoreMode;
-  if(v === 'show' || v === 'hide'){ lowScoreMode = v; try{ localStorage.setItem('lowScoreMode', v); }catch(e){} }
-  renderLowScoreSetting(); updateCopyPreview();
-}
-document.querySelectorAll('input[name=lowScoreMode]').forEach(r=>r.addEventListener('change', async ()=>{
-  if(!r.checked) return;
-  lowScoreMode = r.value;
-  try{ localStorage.setItem('lowScoreMode', lowScoreMode); }catch(e){}
-  renderLowScoreSetting(); updateCopyPreview();
-  const st = document.getElementById('lowScoreStatus');
-  if(!(DATA.version && DATA.version >= '2026-11-30')){ st.textContent = '이 기기에만 적용했어요. 모든 기기에 같이 적용하려면 Apps Script를 새 버전으로 배포해주세요.'; return; }
-  try{
-    const res = await apiPost('saveSettings', { settings: JSON.stringify({ lowScoreMode }) });
-    if(res.error){ st.textContent = res.error; return; }
-    DATA.settings = DATA.settings || {}; DATA.settings.lowScoreMode = lowScoreMode;
-    st.textContent = '저장했어요 (모든 기기에 적용)';
-  }catch(e){ st.textContent = '저장 실패: ' + e.message; }
-}));
-renderLowScoreSetting();
+document.getElementById('score_show').addEventListener('click', ()=>setScoreMode('show', true));
+document.getElementById('score_hide').addEventListener('click', ()=>setScoreMode('hide', true));
 function retestText(){
   if(!retestOn) return '';
   const d = document.getElementById('retestDate').value;
@@ -3056,20 +3037,21 @@ function retestText(){
 // 시트 객관식점수 칸: "72" 또는 "72 재시험" 또는 "72 재시험 2026-12-02"
 function quizCell(){
   const qs = document.getElementById('quizScore').value.trim();
-  if(!qs || !retestOn) return qs;
+  if(!qs) return qs;
+  if(!retestOn) return (lowScoreMode === 'hide' && parseFloat(qs) < RETEST_CUT) ? qs + ' 비공개' : qs;
   const d = document.getElementById('retestDate').value;
-  return qs + ' 재시험' + (d ? ' ' + d : '');
+  return qs + ' 재시험' + (d ? ' ' + d : '') + (lowScoreMode === 'hide' ? ' 비공개' : '');
 }
 function parseQuiz(v){
   const t = String(v == null ? '' : v).trim();
   const n = t.match(/^-?\d+(\.\d+)?/);
   const d = t.match(/\d{4}-\d{2}-\d{2}/);
-  return { score: n ? n[0] : '', retest: /재시험/.test(t), date: d ? d[0] : '' };
+  return { score: n ? n[0] : '', retest: /재시험/.test(t), date: d ? d[0] : '', hidden: /비공개/.test(t) };
 }
 function fmtQuiz(v){
   const q = parseQuiz(v);
   if(!q.score) return String(v||'-') + '점';
-  return q.score + '점' + (q.retest ? ` <b style="color:#B4532A;">🔁 재시험${q.date ? ' ' + fmtMD(q.date) : ''}</b>` : '');
+  return q.score + '점' + (q.retest ? ` <b style="color:#B4532A;">🔁 재시험${q.date ? ' ' + fmtMD(q.date) : ''}</b>` : '') + (q.hidden ? ' <span style="opacity:.7;">(알림장 점수 숨김)</span>' : '');
 }
 function setRetest(on, date){
   retestOn = !!on;
@@ -3084,12 +3066,16 @@ function renderRetest(){
   document.getElementById('retest_yes').classList.toggle('on', retestOn);
   document.getElementById('retest_no').classList.toggle('on', low && !retestOn);
   document.getElementById('retestDateRow').style.display = retestOn ? '' : 'none';
+  document.getElementById('score_show').classList.toggle('on', lowScoreMode !== 'hide');
+  document.getElementById('score_hide').classList.toggle('on', lowScoreMode === 'hide');
+  const pv = document.getElementById('scoreHidePreview');
+  if(pv) pv.textContent = low ? '알림장에는 → ' + quizNoticeText(v) : '';
 }
 document.getElementById('quizScore').addEventListener('input', ()=>{ renderRetest(); updateCopyPreview(); });
 document.getElementById('retest_yes').addEventListener('click', ()=>{ retestOn = true; renderRetest(); updateCopyPreview(); });
 document.getElementById('retest_no').addEventListener('click', ()=>{ retestOn = false; renderRetest(); updateCopyPreview(); });
-document.getElementById('retestDate').addEventListener('input', updateCopyPreview);
-document.getElementById('retestDate').addEventListener('change', updateCopyPreview);
+document.getElementById('retestDate').addEventListener('input', ()=>{ renderRetest(); updateCopyPreview(); });
+document.getElementById('retestDate').addEventListener('change', ()=>{ renderRetest(); updateCopyPreview(); });
 document.querySelectorAll('[data-copy]').forEach(btn=>{
   btn.addEventListener('click', ()=>{
     const el = document.getElementById(btn.dataset.copy);
@@ -5529,7 +5515,6 @@ function afterDataLoaded(){
   renderRecordHome();
   if(document.getElementById('view-manage').classList.contains('active')) renderProgressBoard();
   loadNoticeTemplatesFromServer();
-  if(typeof applyLowScoreFromServer === 'function') applyLowScoreFromServer();
   renderBackupInfo();
 }
 const nameMatchCache = { src:null, list:[] };

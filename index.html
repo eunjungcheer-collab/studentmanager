@@ -466,6 +466,7 @@
   .mk-alert b{color:var(--coral);}
   details.drawer > summary{cursor:pointer; list-style:none; margin:0; user-select:none;}
   details.drawer > summary::-webkit-details-marker{display:none;}
+  #retestDrawer > summary::-webkit-details-marker{display:none;}
   details.drawer > summary::after{content:'▸ 열기'; margin-left:auto; font-size:12px; font-weight:600; color:var(--ink-soft);}
   details.drawer[open] > summary::after{content:'▾ 접기';}
   details.drawer[open] > summary{margin-bottom:12px;}
@@ -652,8 +653,13 @@
     <label>객관식 시험</label>
     <input type="number" id="quizScore" placeholder="점수 입력 (예: 85)">
     <div id="retestBox" style="display:none; margin-top:8px; padding:10px 12px; border-radius:12px; background:#FFF4F0; border:1px solid #F5C6B8;">
-      <div style="font-size:14px; color:#B4532A; margin-bottom:2px;">80점 미만이에요. 재시험을 볼까요?</div>
-      <div class="hint" style="margin:0 0 8px;">알림장에 점수를 보여줄지도 골라 주세요</div>
+      <details id="retestDrawer">
+      <summary style="cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:14px; color:#B4532A;">
+        <span id="retestSummary">80점 미만</span>
+        <span style="flex:none; font-size:12px; opacity:.8;" id="retestSumArrow">바꾸기 ▾</span>
+      </summary>
+      <div style="margin-top:10px;">
+      <div class="hint" style="margin:0 0 8px;">재시험을 볼지, 알림장에 점수를 보여줄지 골라 주세요. 바꾸기 전까지 다른 학생에게도 그대로 적용돼요.</div>
       <div class="toggle-pair">
         <button class="fail" id="retest_yes">🔁 재시험</button>
         <button class="pass" id="retest_no">재시험 없음</button>
@@ -667,6 +673,8 @@
         <label style="margin-top:0;">재시험 날짜 (선택)</label>
         <input type="date" id="retestDate">
       </div>
+      </div>
+      </details>
     </div>
   </div>
 
@@ -3061,6 +3069,7 @@ function todayIso(){ const d = new Date(Date.now() + 9*3600e3); return d.toISOSt
 function setRetest(on, date, decided){
   retestOn = !!on;
   retestDecided = !!decided;
+  const dr = document.getElementById('retestDrawer'); if(dr) dr.open = false;
   document.getElementById('retestDate').value = date || '';
   renderRetest();
 }
@@ -3081,8 +3090,14 @@ function renderRetest(){
   document.getElementById('score_hide').classList.toggle('on', lowScoreMode === 'hide');
   const pv = document.getElementById('scoreHidePreview');
   if(pv) pv.textContent = low ? '알림장에는 → ' + quizNoticeText(v) : '';
+  const sm = document.getElementById('retestSummary');
+  if(sm){
+    const d = document.getElementById('retestDate').value;
+    sm.textContent = '80점 미만 · ' + (retestOn ? '🔁 재시험' + (d ? ' ' + fmtMD(d) : '') : '재시험 없음') + ' · ' + (lowScoreMode === 'hide' ? '점수 숨김' : '점수 공개');
+  }
 }
 document.getElementById('quizScore').addEventListener('input', ()=>{ renderRetest(); updateCopyPreview(); });
+document.getElementById('retestDrawer').addEventListener('toggle', ()=>{ document.getElementById('retestSumArrow').textContent = document.getElementById('retestDrawer').open ? '접기 ▴' : '바꾸기 ▾'; });
 document.getElementById('retest_yes').addEventListener('click', ()=>{ retestOn = true; retestDecided = true; lsSet('retestPref','yes'); renderRetest(); updateCopyPreview(); });
 document.getElementById('retest_no').addEventListener('click', ()=>{ retestOn = false; retestDecided = true; lsSet('retestPref','no'); renderRetest(); updateCopyPreview(); });
 function onRetestDate(){ lsSet('retestDatePref', document.getElementById('retestDate').value); retestDecided = true; renderRetest(); updateCopyPreview(); }

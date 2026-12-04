@@ -2460,6 +2460,7 @@ function toTimeInputValue(raw){
 function resetRecordForm(){
   form.book = '';
   form.lesson = null;
+  extraLessons = [];
   bookChip.innerHTML = '';
   lessonArea.style.display = 'none';
   document.getElementById('lessonChip').innerHTML = '';
@@ -2506,8 +2507,12 @@ function selectStudent(name){
     if(existing['교재명'] && DATA.curriculum[existing['교재명']]){
       selectBook(existing['교재명']);
       const idx = DATA.curriculum[existing['교재명']].findIndex(l=>l.lesson===existing['오늘진도']);
+      const cur = DATA.curriculum[existing['교재명']];
+      const parts = String(existing['오늘진도']||'').split(', ').map(x=>cur.findIndex(l=>l.lesson===x));
       if(idx !== -1){
         selectLesson(idx);
+      }else if(parts.length > 1 && parts.every(k=>k !== -1)){
+        parts.forEach(k=>selectLesson(k));
       }else if(existing['오늘진도']){
         form.lesson = { lesson: existing['오늘진도'], homework:'', commonNotice:'', oneOff:true };
         renderLessonChip();
@@ -2516,7 +2521,7 @@ function selectStudent(name){
       form.book = existing['교재명'];
       bookChip.innerHTML = `<div class="selected-chip">${existing['교재명']} <button id="clearBook">✕</button></div>`;
       document.getElementById('clearBook').addEventListener('click', ()=>{
-        form.book=''; form.lesson=null; bookChip.innerHTML=''; lessonArea.style.display='none';
+        form.book=''; form.lesson=null; extraLessons=[]; bookChip.innerHTML=''; lessonArea.style.display='none';
         document.getElementById('lessonChip').innerHTML='';
         updateCopyPreview(); updateCurriButtonVisibility();
       });
@@ -2590,12 +2595,13 @@ function useNewBook(book){
 function selectBook(book){
   form.book = book;
   form.lesson = null;
+  extraLessons = [];
   bookSearch.value = '';
   bookDropdown.style.display = 'none';
   newCurriForm.style.display = 'none';
   bookChip.innerHTML = `<div class="selected-chip">${book} <button id="clearBook">✕</button></div>`;
   document.getElementById('clearBook').addEventListener('click', ()=>{
-    form.book=''; form.lesson=null; bookChip.innerHTML=''; lessonArea.style.display='none';
+    form.book=''; form.lesson=null; extraLessons=[]; bookChip.innerHTML=''; lessonArea.style.display='none';
     document.getElementById('lessonChip').innerHTML='';
     updateCopyPreview();
     updateCurriButtonVisibility();
@@ -2662,6 +2668,7 @@ function setOneOffLesson(lessonName, homework, notice){
   lessonName = (lessonName||'').trim();
   if(!lessonName){ toast('진도를 입력해주세요'); return; }
   form.lesson = { lesson: lessonName, homework: homework||'', commonNotice: notice||'', oneOff: true };
+  extraLessons = [];
   lessonSearch.value = '';
   lessonDropdown.style.display = 'none';
   newCurriForm.style.display = 'none';
@@ -2671,16 +2678,54 @@ function setOneOffLesson(lessonName, homework, notice){
   updateCopyPreview();
   updateCurriButtonVisibility();
 }
+// ---- 진도 여러 개 선택: 그날 진도를 더 나가면 진도를 더 누르면 과제가 합쳐짐 ----
+var extraLessons = [];
+function allLessons(){ return form.lesson ? [form.lesson].concat(extraLessons) : []; }
+function lessonNameAll(){ return allLessons().map(l=>l.lesson).join(', '); }
+// "진도교재 8~17쪽 / 시험대비교재 5~9쪽" 여러 개 → 교재별로 쪽 범위를 모아 이어지면 합침
+function mergeHomework(list){
+  const groups = [], other = [];
+  list.forEach(hw=>{
+    String(hw||'').split(/\s*\/\s*/).map(x=>x.trim()).filter(Boolean).forEach(part=>{
+      const m = part.match(/^(.*?)\s*(\d+)\s*(?:[~\-–]\s*(\d+))?\s*쪽$/);
+      if(!m || !m[1]){ if(!other.includes(part)) other.push(part); return; }
+      let g = groups.find(x=>x.label===m[1]);
+      if(!g){ g = {label:m[1], r:[]}; groups.push(g); }
+      g.r.push([+m[2], +(m[3]||m[2])]);
+    });
+  });
+  const out = groups.map(g=>{
+    g.r.sort((a,b)=>a[0]-b[0]);
+    const mr = [];
+    g.r.forEach(([a,b])=>{ const l = mr[mr.length-1]; if(l && a <= l[1]+1) l[1] = Math.max(l[1], b); else mr.push([a,b]); });
+    return g.label + ' ' + mr.map(([a,b])=> a===b ? `${a}` : `${a}~${b}`).join(', ') + '쪽';
+  });
+  return out.concat(other).join(' / ');
+}
+function applyMergedLessons(){
+  const ls = allLessons();
+  document.getElementById('homeworkText').value = mergeHomework(ls.map(l=>l.homework));
+  const nts = [];
+  ls.forEach(l=>{ const t = (l.commonNotice||'').trim(); if(t && !nts.includes(t)) nts.push(t); });
+  document.getElementById('commonNoticeText').value = nts.join(' ');
+  if(hwCheck && typeof applyHwSentence === 'function') applyHwSentence();
+}
 function renderLessonChip(){
   if(!form.lesson){ lessonChip.innerHTML=''; return; }
   const badge = form.lesson.oneOff ? ' <span style="font-size:11px; opacity:.75; font-weight:400;">(일회성·목록 저장 안 함)</span>' : '';
-  lessonChip.innerHTML = `<div class="selected-chip">${escapeHtml(form.lesson.lesson)}${badge} <button id="clearLesson">✕</button></div>`;
-  document.getElementById('clearLesson').addEventListener('click', ()=>{
-    form.lesson=null; lessonChip.innerHTML=''; updateCopyPreview(); updateCurriButtonVisibility();
-  });
+  const ls = allLessons();
+  lessonChip.innerHTML = ls.map((l,i)=>`<div class="selected-chip" style="margin:0 6px 6px 0;">${escapeHtml(l.lesson)}${i===0?badge:''} <button data-i="${i}" class="clearLessonOne">✕</button></div>`).join('')
+    + (ls.length > 1 ? '<div class="hint" style="margin:2px 0 0;">진도 ' + ls.length + '개의 과제를 합쳤어요. 진도를 더 누르면 계속 추가돼요.</div>'
+                     : (form.lesson.oneOff ? '' : '<div class="hint" style="margin:2px 0 0;">오늘 진도를 더 나갔으면 아래에서 진도를 더 누르세요. 과제가 합쳐져요.</div>'));
+  lessonChip.querySelectorAll('.clearLessonOne').forEach(b=>b.addEventListener('click', ()=>{
+    const i = +b.dataset.i;
+    if(i === 0){ form.lesson = extraLessons.shift() || null; } else { extraLessons.splice(i-1, 1); }
+    if(form.lesson) applyMergedLessons();
+    renderLessonChip(); updateCopyPreview(); updateCurriButtonVisibility();
+  }));
 }
 function updateCurriButtonVisibility(){
-  const show = form.lesson && !form.lesson.oneOff && !isPendingLesson();
+  const show = form.lesson && !form.lesson.oneOff && !isPendingLesson() && extraLessons.length === 0;
   document.getElementById('updateHomeworkBtn').style.display = show ? 'inline-flex' : 'none';
   document.getElementById('updateNoticeBtn').style.display = show ? 'inline-flex' : 'none';
   document.getElementById('updateAllCurriBtn').style.display = show ? 'inline-flex' : 'none';
@@ -2692,17 +2737,23 @@ function updateCurriButtonVisibility(){
 function selectLesson(idx){
   const l = (DATA.curriculum[form.book]||[])[idx];
   if(!l) return;
-  form.lesson = l;
   lessonSearch.value = '';
   lessonDropdown.style.display = 'none';
   newCurriForm.style.display = 'none';
-  lessonChip.innerHTML = `<div class="selected-chip">${l.lesson} <button id="clearLesson">✕</button></div>`;
-  document.getElementById('clearLesson').addEventListener('click', ()=>{
-    form.lesson=null; lessonChip.innerHTML=''; updateCopyPreview(); updateCurriButtonVisibility();
-  });
-  document.getElementById('homeworkText').value = l.homework || '';
-  document.getElementById('commonNoticeText').value = l.commonNotice || '';
-  if(hwCheck && typeof applyHwSentence === 'function') applyHwSentence();
+  if(form.lesson && !form.lesson.oneOff){
+    // 이미 고른 진도가 있으면 추가 (같은 진도는 무시)
+    if(allLessons().some(x=>x.lesson === l.lesson)){ toast('이미 고른 진도예요'); return; }
+    extraLessons.push(l);
+    const ls = allLessons(), order = DATA.curriculum[form.book] || [];
+    const pos = x=>{ const k = order.findIndex(o=>o.lesson===x.lesson); return k < 0 ? 1e9 : k; };
+    ls.sort((a,b)=>pos(a)-pos(b));
+    form.lesson = ls[0]; extraLessons = ls.slice(1);
+    toast('진도 ' + ls.length + '개 과제를 합쳤어요');
+  } else {
+    form.lesson = l; extraLessons = [];
+  }
+  renderLessonChip();
+  applyMergedLessons();
   updateCopyPreview();
   updateCurriButtonVisibility();
 }
@@ -2957,7 +3008,7 @@ function buildNoticeContent(){
 function updateCopyPreview(){
   setIfNotFocused('copy_book', form.book || '교재를 선택하면 여기 채워집니다');
   const typedLesson = lessonSearch.value.trim();
-  setIfNotFocused('copy_lesson', form.lesson ? form.lesson.lesson : (typedLesson || '진도를 선택하면 여기 채워집니다'));
+  setIfNotFocused('copy_lesson', form.lesson ? lessonNameAll() : (typedLesson || '진도를 선택하면 여기 채워집니다'));
   setIfNotFocused('copy_homeworkTitle', form.book ? `${form.book} 과제` : '교재를 선택하면 여기 채워집니다');
 
   const hw = document.getElementById('homeworkText').value.trim();
@@ -3134,7 +3185,7 @@ document.getElementById('saveRecordBtn').addEventListener('click', async ()=>{
   const payload = {
     studentName: form.student.이름,
     textbook: form.book,
-    progress: form.lesson ? form.lesson.lesson : lessonSearch.value.trim(),
+    progress: form.lesson ? lessonNameAll() : lessonSearch.value.trim(),
     homework: document.getElementById('homeworkText').value.trim(),
     noticeContent: buildNoticeContent(),
     conceptResult,
@@ -3165,7 +3216,7 @@ document.getElementById('saveRecordBtn').addEventListener('click', async ()=>{
     if(res.error){ toast(res.error); return; }
     let curriNote = '';
     const hwNow = (payload.homework || '').trim(), ntNow = document.getElementById('commonNoticeText').value.trim();
-    if(form.book && form.lesson && form.lesson.builtin && (hwNow && hwNow !== (form.lesson.builtinHomework||'') || ntNow && ntNow !== (form.lesson.builtinNotice||''))){
+    if(form.book && form.lesson && extraLessons.length === 0 && form.lesson.builtin && (hwNow && hwNow !== (form.lesson.builtinHomework||'') || ntNow && ntNow !== (form.lesson.builtinNotice||''))){
       try{
         const r2 = await saveCurriculum({ book: form.book, lesson: form.lesson.lesson });
         if(!r2.error) curriNote = ' · 이 진도의 과제를 과제DB에도 저장했습니다';
@@ -3207,7 +3258,7 @@ document.getElementById('saveRecordBtn').addEventListener('click', async ()=>{
 })();
 document.getElementById('shareBtn').addEventListener('click', async ()=>{
   if(!form.student){ toast('학생을 먼저 선택해주세요'); return; }
-  const lessonName = form.lesson ? form.lesson.lesson : lessonSearch.value.trim();
+  const lessonName = form.lesson ? lessonNameAll() : lessonSearch.value.trim();
   const bl = [form.book, lessonName].filter(Boolean).join(' ');
   const hw = document.getElementById('homeworkText').value.trim();
   const absent = document.getElementById('absentDate').value;
@@ -3258,7 +3309,7 @@ async function uploadHomeworkToApp(studentName, bl, hw, text){
   }catch(e){ alert('수업기록은 저장됐어요.\n\n학생 앱 숙제란 등록 실패(연결 오류): ' + (e && e.message || e)); return ' · 학생 앱 등록 실패'; }
 }
 function shareTextFor(studentName){
-  const lessonName = form.lesson ? form.lesson.lesson : lessonSearch.value.trim();
+  const lessonName = form.lesson ? lessonNameAll() : lessonSearch.value.trim();
   const bl = [form.book, lessonName].filter(Boolean).join(' ');
   const hw = document.getElementById('homeworkText').value.trim();
   return { bl, hw, text: [`학생: ${studentName}`, `교재&진도: ${bl}`, `오늘 과제: ${hw}`].join('\n') };
@@ -3293,7 +3344,7 @@ function buildEventInfo(dateFieldId, timeFieldId, label){
   if(!date) return null;
   const time = timeFieldId ? document.getElementById(timeFieldId).value : '';
   const name = form.student ? form.student.이름 : '학생';
-  const lessonName = form.lesson ? form.lesson.lesson : lessonSearch.value.trim();
+  const lessonName = form.lesson ? lessonNameAll() : lessonSearch.value.trim();
   const bl = [form.book, lessonName].filter(Boolean).join(' ');
   return makeEventInfo(date, time, name, label, bl);
 }

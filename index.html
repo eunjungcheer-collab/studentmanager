@@ -2819,6 +2819,11 @@ function openBuiltinPicker(){
 function pickBuiltinLesson(it){
   const list = DATA.curriculum[form.book] = DATA.curriculum[form.book] || [];
   let idx = list.findIndex(l => l.lesson === it.lesson);
+  if(idx !== -1 && !list[idx].builtin && it.homework && list[idx].homework !== it.homework){
+    // 목록에서 보이는 기본 과제로 바꾸고, 시트 과제DB도 같이 고침 (알림장 문구는 시트 것 유지)
+    list[idx].homework = it.homework;
+    apiPost('updateCurriculum', { book: form.book, lesson: it.lesson, homework: it.homework }).catch(()=>{});
+  }
   if(idx === -1){
     list.push({ lesson: it.lesson, homework: it.homework, commonNotice: it.commonNotice, builtin:true, builtinHomework: it.homework, builtinNotice: it.commonNotice });
     idx = list.length - 1;
@@ -5572,7 +5577,11 @@ async function migrateSheetCurriculum(){
       const name = String(l.lesson||'').trim(), nn = ar(name), mg = MIG[mb][nn] || [0,0];
       const hw = String(l.homework||'');
       let nh = hw;
-      if(mg[0] && mg[0] !== mg[1]) nh = hw.replace(/진도교재\s*(\d+)\s*~\s*(\d+)\s*쪽/, (all, a, b) => (+a === mg[0] ? `진도교재 ${mg[1]}~${b}쪽` : all));
+      const bi = (BUILTIN_CURRICULUM[mb] || []).find(x => x && x.lesson === nn);
+      // 예전 기본 진도표에서 그대로 가져온 과제(교재 쪽수만 있는 것)는 새 기본 과제로 통째로 바꿈
+      const onlyPages = hw.trim() && hw.split(/\s*\/\s*/).every(part => /^(진도교재|시험대비교재)\s*[\d~,\s]+쪽(\s*\(단원 평가 문제\))?$/.test(part.trim()));
+      if(bi && (onlyPages || !hw.trim())) nh = bi.homework || hw;
+      else if(mg[0] && mg[0] !== mg[1]) nh = hw.replace(/진도교재\s*(\d+)\s*~\s*(\d+)\s*쪽/, (all, a, b) => (+a === mg[0] ? `진도교재 ${mg[1]}~${b}쪽` : all));
       if(nn !== name || nh !== hw) jobs.push({ book, lesson:name, newLesson:nn, homework:nh });
     });
   });

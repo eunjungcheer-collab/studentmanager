@@ -2509,9 +2509,10 @@ function selectStudent(name){
   if(existing){
     if(existing['교재명'] && DATA.curriculum[existing['교재명']]){
       selectBook(existing['교재명']);
-      const idx = DATA.curriculum[existing['교재명']].findIndex(l=>l.lesson===existing['오늘진도']);
+      const rn = x => String(x||'').trim().replace(/[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]/g, c=>({'Ⅰ':'1','Ⅱ':'2','Ⅲ':'3','Ⅳ':'4','Ⅴ':'5','Ⅵ':'6','Ⅶ':'7','Ⅷ':'8','Ⅸ':'9','Ⅹ':'10'})[c]);
+      const idx = DATA.curriculum[existing['교재명']].findIndex(l=>rn(l.lesson)===rn(existing['오늘진도']));
       const cur = DATA.curriculum[existing['교재명']];
-      const parts = String(existing['오늘진도']||'').split(', ').map(x=>cur.findIndex(l=>l.lesson===x));
+      const parts = String(existing['오늘진도']||'').split(', ').map(x=>cur.findIndex(l=>rn(l.lesson)===rn(x)));
       if(idx !== -1){
         selectLesson(idx);
       }else if(parts.length > 1 && parts.every(k=>k !== -1)){
@@ -2719,7 +2720,7 @@ function renderLessonChip(){
   const ls = allLessons();
   lessonChip.innerHTML = ls.map((l,i)=>`<div class="selected-chip" style="margin:0 6px 6px 0;">${escapeHtml(l.lesson)}${i===0?badge:''} <button data-i="${i}" class="clearLessonOne">✕</button></div>`).join('')
     + (ls.length > 1 ? '<div class="hint" style="margin:2px 0 0;">진도 ' + ls.length + '개의 과제를 합쳤어요. 진도를 더 누르면 계속 추가돼요.</div>'
-                     : (form.lesson.oneOff ? '' : '<div class="hint" style="margin:2px 0 0;">오늘 진도를 더 나갔으면 아래에서 진도를 더 누르세요. 과제가 합쳐져요.</div>'));
+                     :                      '<div class="hint" style="margin:2px 0 0;">오늘 진도를 더 나갔으면 아래 진도 검색에서 진도를 더 누르세요. 과제가 합쳐져요.</div>');
   lessonChip.querySelectorAll('.clearLessonOne').forEach(b=>b.addEventListener('click', ()=>{
     const i = +b.dataset.i;
     if(i === 0){ form.lesson = extraLessons.shift() || null; } else { extraLessons.splice(i-1, 1); }
@@ -2743,12 +2744,14 @@ function selectLesson(idx){
   lessonSearch.value = '';
   lessonDropdown.style.display = 'none';
   newCurriForm.style.display = 'none';
-  if(form.lesson && !form.lesson.oneOff){
+  if(form.lesson){
     // 이미 고른 진도가 있으면 추가 (같은 진도는 무시)
+    // 저장된 기록에서 불러온 진도처럼 과제가 비어 있으면 지금 과제 칸 내용을 그 진도의 과제로 씀
+    allLessons().forEach(x=>{ if(x.oneOff && !x.homework) x.homework = document.getElementById('homeworkText').value.trim(); });
     if(allLessons().some(x=>x.lesson === l.lesson)){ toast('이미 고른 진도예요'); return; }
     extraLessons.push(l);
     const ls = allLessons(), order = DATA.curriculum[form.book] || [];
-    const pos = x=>{ const k = order.findIndex(o=>o.lesson===x.lesson); return k < 0 ? 1e9 : k; };
+    const pos = x=>{ const k = order.findIndex(o=>o.lesson===x.lesson); return k < 0 ? -1 : k; };
     ls.sort((a,b)=>pos(a)-pos(b));
     form.lesson = ls[0]; extraLessons = ls.slice(1);
     toast('진도 ' + ls.length + '개 과제를 합쳤어요');

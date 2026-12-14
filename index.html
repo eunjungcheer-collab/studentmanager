@@ -581,7 +581,10 @@
     <div id="lessonArea" style="display:none; margin-top:12px;">
       <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:8px;">
         <label style="margin-bottom:6px;">오늘 진도</label>
-        <button type="button" class="btn sm" id="openBuiltinBtn" style="margin-bottom:6px; font-size:12px;">📘 기본 진도표에서 불러오기</button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+          <button type="button" class="btn sm" id="openCurriManageBtn" style="margin-bottom:6px; font-size:12px;">🗂 진도 목록 정리</button>
+          <button type="button" class="btn sm" id="openBuiltinBtn" style="margin-bottom:6px; font-size:12px;">📘 기본 진도표에서 불러오기</button>
+        </div>
       </div>
       <div class="search-wrap">
         <input type="text" id="lessonSearch" placeholder="진도 검색 또는 새 진도 입력 (예: 1단원 물질)" autocomplete="off">
@@ -1052,6 +1055,26 @@
     <button class="btn primary block-w" id="sameDayUpdate" style="margin-bottom:8px;">기존 기록 수정 (덮어쓰기)</button>
     <button class="btn teal block-w" id="sameDayNew" style="margin-bottom:8px;">새 기록으로 저장</button>
     <button class="btn ghost block-w" id="sameDayCancel">취소</button>
+  </div>
+</div>
+
+<div class="modal-overlay" id="curriManageModal" style="display:none; z-index:60;">
+  <div class="modal-box" style="max-width:460px; max-height:88vh; overflow-y:auto;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+      <b style="font-size:15px;">🗂 진도 목록 정리 · <span id="cmBookName"></span></b>
+      <button class="btn sm" id="cmClose">닫기</button>
+    </div>
+    <p class="hint" style="margin:0 0 8px;">필요 없는 진도를 체크하고 <b>진도·숙제 지우기</b>를 누르면 목록과 숙제는 지워지고, <b>알림장 내용은 남아</b> 「🔍 다른 알림장에서 가져오기」에서 계속 찾을 수 있어요.</p>
+    <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px; flex-wrap:wrap;">
+      <label style="margin:0; font-weight:normal; display:flex; gap:6px; align-items:center;"><input type="checkbox" id="cmAll" style="width:auto;"> 전체 선택</label>
+      <button class="btn sm" id="cmDelete" style="margin-left:auto; color:#c0392b; border-color:#f0b8b0;">선택한 진도·숙제 지우기</button>
+    </div>
+    <div id="cmList"></div>
+    <div id="cmArchiveWrap" style="margin-top:14px;">
+      <b style="font-size:14px;">📝 지운 진도의 알림장 (남겨둔 것)</b>
+      <p class="hint" style="margin:2px 0 8px;">알림장까지 지우려면 <b>알림장도 지우기</b>, 진도를 다시 쓰려면 <b>되돌리기</b>를 누르세요.</p>
+      <div id="cmArchive"></div>
+    </div>
   </div>
 </div>
 
@@ -2363,6 +2386,7 @@ async function loadData(){
     const data = await apiGet();
     if(data.error) throw new Error(data.error);
     DATA = data;
+    splitArchivedLessons();
     // 인터넷이 끊겼을 때 보여줄 수 있게 마지막 자료를 이 기기에 보관
     try{ localStorage.setItem('lastData', JSON.stringify(data)); localStorage.setItem('lastDataAt', new Date().toLocaleString('ko-KR')); }catch(e){}
     if(status) status.innerHTML = '<span class="status-dot ok"></span>연결됨 · 학생 ' + DATA.students.length + '명, 교재 ' + Object.keys(DATA.curriculum).length + '종' +
@@ -2379,6 +2403,7 @@ async function loadData(){
     try{ cached = JSON.parse(localStorage.getItem('lastData') || 'null'); }catch(e){}
     if(cached && cached.students && (!DATA.students || !DATA.students.length)){
       DATA = cached;
+      splitArchivedLessons();
       if(status) status.innerHTML = '<span class="status-dot no"></span>인터넷 연결 안 됨 · ' + (localStorage.getItem('lastDataAt') || '') + '에 불러온 자료를 보여줍니다 (저장은 연결된 뒤에 해주세요)';
       try{ renderCalendar(); }catch(e){}
       setSearchEnabled(true);
@@ -5600,6 +5625,99 @@ async function migrateSheetCurriculum(){
   curriMigrating = false;
   if(ok){ toast(`과제DB 진도 ${ok}개를 고쳤어요 (진도명 아라비아숫자 · 진도교재는 내신쑥쑥부터)`); await loadData(); }
 }
+// ---------------- 진도 목록 정리: 진도·숙제는 지우고 알림장은 남김 ----------------
+// 과제DB 시트에서 지운 진도는 진도명을 "[지운진도 날짜] 진도명"으로 바꾸고 숙제를 비워 둠 (알림장은 그대로)
+// → 진도 목록에는 안 나오고, 알림장 검색에는 나옴. 알림장도 지우면 알림장 칸까지 비움.
+var ARCH_RE = /^\[지운진도[^\]]*\]\s*/;
+function splitArchivedLessons(){
+  DATA.archivedLessons = [];
+  const cur = DATA.curriculum || {};
+  Object.keys(cur).forEach(book=>{
+    const keep = [];
+    (cur[book] || []).forEach(l=>{
+      const name = String(l && l.lesson || '');
+      if(ARCH_RE.test(name)){
+        if(String(l.commonNotice||'').trim()) DATA.archivedLessons.push({ book, raw:name, lesson:name.replace(ARCH_RE,''), commonNotice:l.commonNotice });
+      } else keep.push(l);
+    });
+    if(keep.length) cur[book] = keep; else delete cur[book];
+  });
+}
+function cmBook(){ return form.book; }
+function renderCurriManage(){
+  const book = cmBook();
+  document.getElementById('cmBookName').textContent = book;
+  const list = (DATA.curriculum[book] || []).filter(l=>!l.builtin);
+  const box = document.getElementById('cmList');
+  box.innerHTML = list.length ? list.map((l,i)=>`<label style="display:flex; gap:8px; align-items:flex-start; padding:8px 10px; border:1px solid var(--line,#dde3ec); border-radius:10px; margin:0 0 6px; background:#fff; font-weight:normal; cursor:pointer;">
+      <input type="checkbox" class="cmChk" data-i="${i}" style="width:auto; margin-top:3px;">
+      <span style="flex:1; min-width:0;"><b style="font-size:13.5px;">${escapeHtml(l.lesson)}</b>
+        <span style="display:block; font-size:12px; opacity:.75;">숙제: ${escapeHtml(l.homework||'-')}</span>
+        ${l.commonNotice ? `<span style="display:block; font-size:12px; opacity:.75;">알림장: ${escapeHtml(String(l.commonNotice).slice(0,60))}${String(l.commonNotice).length>60?'…':''}</span>` : ''}</span></label>`).join('')
+    : '<div class="hint">이 교재에 저장된 진도가 없어요</div>';
+  document.getElementById('cmAll').checked = false;
+  const arch = (DATA.archivedLessons || []).filter(a=>a.book === book);
+  document.getElementById('cmArchiveWrap').style.display = arch.length ? '' : 'none';
+  document.getElementById('cmArchive').innerHTML = arch.map((a,i)=>`<div style="padding:8px 10px; border:1px dashed var(--line,#dde3ec); border-radius:10px; margin-bottom:6px; background:#fafbfd;">
+      <b style="font-size:13px;">${escapeHtml(a.lesson)}</b>
+      <div style="font-size:12.5px; white-space:pre-wrap; margin:3px 0 6px;">${escapeHtml(a.commonNotice)}</div>
+      <div style="display:flex; gap:6px;"><button class="btn sm" style="color:#c0392b; border-color:#f0b8b0;" data-cm-delnote="${i}">알림장도 지우기</button><button class="btn sm" data-cm-restore="${i}">되돌리기</button></div></div>`).join('');
+  document.querySelectorAll('[data-cm-delnote]').forEach(b=>b.addEventListener('click', async ()=>{
+    const a = arch[+b.dataset.cmDelnote];
+    if(!confirm(`「${a.lesson}」의 알림장 내용까지 지울까요? 되돌릴 수 없어요.`)) return;
+    b.disabled = true;
+    const r = await apiPost('updateCurriculum', { book:a.book, lesson:a.raw, homework:'', commonNotice:'' });
+    if(r.error){ toast(r.error); b.disabled = false; return; }
+    DATA.archivedLessons = DATA.archivedLessons.filter(x=>x !== a);
+    toast('알림장도 지웠어요'); renderCurriManage();
+  }));
+  document.querySelectorAll('[data-cm-restore]').forEach(b=>b.addEventListener('click', async ()=>{
+    const a = arch[+b.dataset.cmRestore];
+    if((DATA.curriculum[a.book]||[]).some(l=>l.lesson === a.lesson)){ toast('같은 이름의 진도가 이미 있어요'); return; }
+    b.disabled = true;
+    const r = await apiPost('updateCurriculum', { book:a.book, lesson:a.raw, newLesson:a.lesson });
+    if(r.error){ toast(r.error); b.disabled = false; return; }
+    DATA.archivedLessons = DATA.archivedLessons.filter(x=>x !== a);
+    (DATA.curriculum[a.book] = DATA.curriculum[a.book] || []).push({ lesson:a.lesson, homework:'', commonNotice:a.commonNotice });
+    toast('진도를 되돌렸어요 (숙제는 다시 적어 주세요)'); renderCurriManage();
+  }));
+}
+document.getElementById('openCurriManageBtn').addEventListener('click', ()=>{
+  if(!form.book){ toast('교재를 먼저 골라주세요'); return; }
+  renderCurriManage();
+  document.getElementById('curriManageModal').style.display = 'flex';
+});
+document.getElementById('cmClose').addEventListener('click', ()=>{ document.getElementById('curriManageModal').style.display = 'none'; });
+document.getElementById('cmAll').addEventListener('change', e=>{ document.querySelectorAll('.cmChk').forEach(c=>c.checked = e.target.checked); });
+document.getElementById('cmDelete').addEventListener('click', async ()=>{
+  const book = cmBook();
+  const list = (DATA.curriculum[book] || []).filter(l=>!l.builtin);
+  const picked = [...document.querySelectorAll('.cmChk')].filter(c=>c.checked).map(c=>list[+c.dataset.i]);
+  if(!picked.length){ toast('지울 진도를 체크해 주세요'); return; }
+  if(!confirm(`진도 ${picked.length}개와 그 숙제를 목록에서 지울까요?\n알림장 내용은 남겨 둬요.`)) return;
+  const btn = document.getElementById('cmDelete'); btn.disabled = true;
+  const stamp = new Date(Date.now() + 9*3600e3).toISOString().slice(0,16).replace('T',' ');
+  let ok = 0, n = 0;
+  for(const l of picked){
+    n++; btn.textContent = `지우는 중… ${n}/${picked.length}`;
+    const raw = `[지운진도 ${stamp}${picked.length>1 ? ' #' + n : ''}] ${l.lesson}`;
+    try{
+      const r = await apiPost('updateCurriculum', { book, lesson:l.lesson, newLesson:raw, homework:'' });
+      if(r.error) continue;
+      ok++;
+      DATA.curriculum[book] = (DATA.curriculum[book] || []).filter(x=>x !== l);
+      if(String(l.commonNotice||'').trim()) (DATA.archivedLessons = DATA.archivedLessons || []).push({ book, raw, lesson:l.lesson, commonNotice:l.commonNotice });
+      if(form.lesson === l || extraLessons.includes(l)){
+        if(form.lesson === l) form.lesson = extraLessons.shift() || null; else extraLessons = extraLessons.filter(x=>x !== l);
+        renderLessonChip(); updateCurriButtonVisibility();
+      }
+    }catch(e){}
+  }
+  btn.disabled = false; btn.textContent = '선택한 진도·숙제 지우기';
+  toast(ok === picked.length ? `진도 ${ok}개를 지웠어요 (알림장은 남겨 뒀어요)` : `${picked.length}개 중 ${ok}개만 지웠어요`);
+  renderCurriManage();
+});
+
 // ---------------- 다른 알림장에서 가져오기 (검색 → 넣기/복사) ----------------
 function noticeSearchPool(){
   const pool = [], seen = new Set();
@@ -5615,6 +5733,7 @@ function noticeSearchPool(){
   Object.keys(DATA.curriculum || {}).forEach(book=>{
     (DATA.curriculum[book] || []).forEach(l=>{ if(l && l.commonNotice) add(l.commonNotice, `${book} · ${l.lesson}`, ''); });
   });
+  (DATA.archivedLessons || []).forEach(a=>add(a.commonNotice, `${a.book} · ${a.lesson} (지운 진도)`, ''));
   (DATA.records || []).slice().sort((a,b)=> String(b['작성일시']||'').localeCompare(String(a['작성일시']||'')))
     .forEach(r=>{ if(r['알림장내용']) add(r['알림장내용'], `${String(r['작성일시']||'').slice(0,10)} · ${r['학생이름']||''}${r['오늘진도'] ? ' · ' + r['오늘진도'] : ''}`, r['작성일시'], true); });
   (typeof noticeTemplates !== 'undefined' ? noticeTemplates : []).forEach(t=>add(t, '자주 쓰는 문구', ''));

@@ -2852,7 +2852,8 @@ function mergeHomework(list){
 }
 function applyMergedLessons(){
   const ls = allLessons();
-  document.getElementById('homeworkText').value = mergeHomework(ls.map(l=>l.homework));
+  // 진도가 하나면 적어 둔 숙제를 그대로 (모양을 바꾸지 않음), 둘 이상일 때만 합침
+  document.getElementById('homeworkText').value = ls.length === 1 ? (ls[0].homework || '') : mergeHomework(ls.map(l=>l.homework));
   const nts = [];
   ls.forEach(l=>{ const t = (l.commonNotice||'').trim(); if(t && !nts.includes(t)) nts.push(t); });
   document.getElementById('commonNoticeText').value = nts.join(' ');

@@ -2780,34 +2780,75 @@ function hwBookKey(label){
   if(/^(진도교재|진도책|진도|교재|책|본책|기본서|기본책|개념책)$/.test(l)) return 'main';
   return 'x:' + l;
 }
-// "진도책 4-9 시험대비교재 5-7" / "진도교재 8~17쪽 / 시험대비교재 5~9쪽" 여러 개 → 교재별로 쪽을 모아 이어지면 합침
+// 괄호 안의 쉼표·빗금은 나누지 않고, 쉼표·빗금·줄바꿈으로 숙제 항목을 나눔
+function hwSplit(text){
+  const out = []; let cur = '', depth = 0;
+  // "진도책 4-9 시험대비교재 5-7"처럼 쉼표 없이 이어 쓴 것도 나눔
+  text = String(text||'').replace(/(\d(?:\s*쪽)?|\))\s+(?=[가-힣A-Za-z]+\s*(?:p\.?\s*)?\d+\s*(?:쪽|[~\-–(,]|$))/g, '$1, ');
+  for(const ch of text){
+    if(ch === '(') depth++;
+    if(ch === ')') depth = Math.max(0, depth-1);
+    if(depth === 0 && (ch === ',' || ch === '/' || ch === '\n')){ out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out.map(x=>x.trim()).filter(Boolean);
+}
+// 쪽 표현: "11-12(10번까지)", "76(3번부터)~79쪽", "13쪽", "138-139(6번까지)"
+var HW_PAGE_RE = /^(?:p\.?\s*)?(\d+)\s*(?:\(([^)]*)\))?\s*(?:([~\-–])\s*(\d+)\s*(?:\(([^)]*)\))?)?\s*(쪽|페이지|p)?\s*(?:\(([^)]*)\))?$/;
+function hwParsePages(t){
+  const m = String(t||'').trim().replace(/\s*(풀기|풀어\s*오기|해\s*오기|하기|풀어오기)$/, '').match(HW_PAGE_RE);
+  if(!m) return null;
+  const a = +m[1], b = m[4] ? +m[4] : a;
+  let na = m[2] || '', nb = m[5] || m[7] || '';
+  if(!m[4] && m[2] && !nb){ nb = m[2]; na = ''; }   // "12(10번까지)" 한 쪽만 → 그 쪽의 끝 메모
+  if(!m[4] && m[7]){ nb = m[7]; }
+  return { a, b, na, nb, dash: m[3] || '', unit: m[6] || '' };
+}
+// 진도 여러 개의 숙제 합치기 — 같은 책의 쪽은 모아서 이어지면 하나로, 다른 쪽에 다 들어가는 "(10번까지)" 같은 메모는 없앰
 function mergeHomework(list){
   const groups = [], other = [];
-  const RE = /([가-힣A-Za-z]+)\s*(?:p\.?\s*)?(\d+(?:\s*[~\-–]\s*\d+)?(?:\s*,\s*\d+(?:\s*[~\-–]\s*\d+)?)*)\s*(쪽|페이지|p)?(?![가-힣A-Za-z\d~\-–])(?!\s*,\s*\d)/g;
+  const addOther = t => { if(t && !other.includes(t)) other.push(t); };
   list.forEach(hw=>{
-    String(hw||'').split(/\s*(?:\/|\n)\s*/).map(x=>x.trim()).filter(Boolean).forEach(seg=>{
-      let left = seg, found = false, m;
-      RE.lastIndex = 0;
-      while((m = RE.exec(seg))){
-        found = true;
-        const key = hwBookKey(m[1]);
-        let g = groups.find(x=>x.key===key);
-        if(!g){ g = { key, label:m[1], dash: /-/.test(m[2]) && !/~/.test(m[2]) ? '-' : '~', unit: m[3] || '', r:[] }; groups.push(g); }
-        m[2].split(/\s*,\s*/).forEach(t=>{ const q = t.split(/\s*[~\-–]\s*/).map(Number); g.r.push([q[0], q[1] || q[0]]); });
-        left = left.replace(m[0], ' ');
+    let g = null;     // 지금 이어서 쪽을 받는 책
+    hwSplit(hw).forEach(tok=>{
+      // 앞 항목에 붙는 메모만 따로 떨어진 경우: "(6번까지)"
+      const lone = tok.match(/^\(([^)]*)\)$/);
+      if(lone && g && g.r.length){ const r = g.r[g.r.length-1]; if(!r.nb) r.nb = lone[1]; return; }
+      let label = null, rest = tok;
+      const lm = tok.match(/^([가-힣A-Za-z]+)\s*(?=(?:p\.?\s*)?\d)/);
+      if(lm && hwParsePages(tok.slice(lm[0].length))){ label = lm[1]; rest = tok.slice(lm[0].length); }
+      const pg = hwParsePages(rest);
+      if(label){
+        const key = hwBookKey(label);
+        g = groups.find(x=>x.key===key);
+        if(!g){ g = { key, label, dash: pg.dash || '-', unit: pg.unit, r:[] }; groups.push(g); }
+        if(!g.unit && pg.unit) g.unit = pg.unit;
+        g.r.push(pg); return;
       }
-      left = left.replace(/^[\s,·]+|[\s,·]+$/g,'').trim();
-      if(!found){ if(!other.includes(seg)) other.push(seg); }
-      else if(left && /[가-힣A-Za-z]/.test(left) && !other.includes(left)) other.push(left);
+      if(pg && g){ g.r.push(pg); if(!g.unit && pg.unit) g.unit = pg.unit; return; }
+      g = null; addOther(tok);
     });
   });
   const out = groups.map(g=>{
-    g.r.sort((a,b)=>a[0]-b[0]);
+    const rs = g.r.slice().sort((x,y)=> x.a - y.a || (x.na ? 1 : 0) - (y.na ? 1 : 0));
     const mr = [];
-    g.r.forEach(([a,b])=>{ const l = mr[mr.length-1]; if(l && a <= l[1]+1) l[1] = Math.max(l[1], b); else mr.push([a,b]); });
-    return g.label + ' ' + mr.map(([a,b])=> a===b ? `${a}` : `${a}${g.dash}${b}`).join(', ') + g.unit;
+    rs.forEach(r=>{
+      const l = mr[mr.length-1];
+      // 겹치거나 바로 이어지면 합침 (앞 범위 끝에 "~번까지" 메모가 있으면 이어 붙이지 않고 겹칠 때만)
+      if(l && (r.a <= l.b || (r.a === l.b + 1 && !l.nb && !r.na))){
+        if(r.b > l.b || (r.b === l.b && !r.nb)){ l.nb = (r.b > l.b || !l.nb) ? r.nb : l.nb; if(r.b === l.b && !r.nb) l.nb = ''; l.b = Math.max(l.b, r.b); }
+        if(r.a === l.a && !r.na) l.na = '';
+      } else mr.push(Object.assign({}, r));
+    });
+    // 범위 안에 완전히 들어간 쪽의 메모는 없앰
+    mr.forEach(r=>{ if(r.a === r.b && r.na && !r.nb){ r.nb = r.na; r.na = ''; } });
+    const fmt = r => { const d = r.dash || (g.dash === '~' ? '~' : '-'); return r.a === r.b ? `${r.a}${r.nb ? `(${r.nb})` : ''}` : `${r.a}${r.na ? `(${r.na})` : ''}${d}${r.b}${r.nb ? `(${r.nb})` : ''}`; };
+    return g.label + ' ' + mr.map(fmt).join(', ') + (g.unit || '');
   });
-  return out.concat(other).join(' / ');
+  // "개념노트 작성"과 "개념노트 작성(물질의 특성 밀도까지)"처럼 한쪽이 다른 쪽을 포함하면 긴 것만 남김
+  const oth = other.filter(t => !other.some(u => u !== t && u.replace(/\s+/g,'').startsWith(t.replace(/\s+/g,'')) ));
+  return out.concat(oth.length ? [oth.join(', ')] : []).join(' / ');
 }
 function applyMergedLessons(){
   const ls = allLessons();

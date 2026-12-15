@@ -2947,7 +2947,40 @@ function mergeNotices(list){
   let intro = '';
   if(t2.length === 1) intro = `${introHead} ${t2[0]}에 대해 공부해 보았습니다.`;
   else if(t2.length > 1) intro = `${introHead} ${t2.slice(0,-1).join(', ')}에 이어 ${t2[t2.length-1]}까지 공부해 보았습니다.`;
-  return [intro].concat(uniq, student).filter(Boolean).join(' ');
+  return [intro].concat(ntSmooth(uniq), student).filter(Boolean).join(' ');
+}
+// 비슷한 문장 빼기 + 같은 첫머리("오늘 배운 내용은", "또한")가 되풀이되지 않게 이어 주는 말로 바꿈
+var NT_OPENER_RE = /^(또한|그리고|이어서|그 다음|다음으로|(?:오늘|금일)\s*배운\s*(?:내용|개념)(?:은|는|으로는)?)\s*/;
+function ntBigrams(t){ const n = ntNorm(t.replace(NT_OPENER_RE,'')); const b = new Set(); for(let i=0;i<n.length-1;i++) b.add(n.slice(i,i+2)); return b; }
+function ntSmooth(list){
+  // 1) 거의 같은 문장(짧은 쪽 글자쌍의 85% 이상이 긴 쪽에 있음)은 긴 것만
+  const keep = list.slice();
+  for(let i = keep.length - 1; i >= 0; i--){
+    const bi = ntBigrams(keep[i]); if(!bi.size) continue;
+    const dup = keep.some((u,j)=>{
+      if(j === i) return false;
+      const bu = ntBigrams(u); if(bu.size < bi.size) return false;
+      let hit = 0; bi.forEach(x=>{ if(bu.has(x)) hit++; });
+      return hit / bi.size >= 0.85;
+    });
+    if(dup) keep.splice(i, 1);
+  }
+  // 2) 첫머리 되풀이 고치기
+  const used = {};
+  const alt = { '배운': ['이어서 ', '그리고 ', '또 '], '또한': ['그리고 ', '아울러 ', '또 '] };
+  return keep.map(sen=>{
+    const m = sen.match(NT_OPENER_RE);
+    if(!m) return sen;
+    const fam = /배운/.test(m[1]) ? '배운' : (/또한|그리고/.test(m[1]) ? '또한' : null);
+    if(!fam) return sen;
+    used[fam] = (used[fam] || 0) + 1;
+    if(used[fam] === 1) return sen;
+    const rest = sen.slice(m[0].length);
+    // "배운 내용은 암기해야할 내용이 많아…"처럼 내용 전체를 말하는 문장은 "전체적으로"로
+    if(fam === '배운' && /^(암기|어려|난이도|중요|양이|내용이 많|조금 어려)/.test(rest)) return '전체적으로 오늘 배운 내용은 ' + rest;
+    const pre = alt[fam][(used[fam] - 2) % alt[fam].length];
+    return pre + rest;
+  });
 }
 function hwMergeMode(){ try{ return localStorage.getItem('hwMergeMode') || 'merge'; }catch(e){ return 'merge'; } }
 function applyMergedLessons(){

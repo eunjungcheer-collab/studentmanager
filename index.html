@@ -220,6 +220,13 @@
     transition:opacity .2s ease;
   }
   .toast.show{opacity:1;}
+  #busyOverlay{position:fixed; inset:0; z-index:9999; display:none; align-items:center; justify-content:center; background:rgba(20,28,45,.32);}
+  #busyOverlay.show{display:flex;}
+  #busyOverlay .busy-card{background:#fff; color:#1f2a3d; border-radius:16px; padding:22px 26px; min-width:220px; max-width:80vw; text-align:center; box-shadow:0 10px 40px rgba(0,0,0,.25);}
+  #busyLabel{font-size:16px; font-weight:700; margin-top:12px;}
+  #busyDetail{font-size:14px; opacity:.7; margin-top:4px; min-height:1em;}
+  .busy-spin{width:34px; height:34px; margin:0 auto; border-radius:50%; border:4px solid #dfe6f2; border-top-color:#4a6cf7; animation:busySpin .8s linear infinite;}
+  @keyframes busySpin{to{transform:rotate(360deg);}}
 
   .pending-list{margin-top:8px;}
   .pending-item{
@@ -548,6 +555,7 @@
 <section class="view active" id="view-record">
 
   <div id="mkAlert"></div>
+  <div id="rtAlert"></div>
   <div class="block" id="todayBlock" style="display:none;">
     <div class="block-title"><span class="n c-cobalt">🕑</span>오늘 시간표 <span id="todayLabel" style="font-weight:400; font-size:12.5px; opacity:.75;"></span></div>
     <div id="todayList"></div>
@@ -740,7 +748,7 @@
       <div class="dropdown" id="extraDropdown" style="display:none;"></div>
     </div>
     <div id="extraChips"></div>
-    <p class="hint" style="margin:6px 0 0;">여기 고른 학생들에게도 교재·진도·과제·공통알림장이 같이 저장됩니다. 개별 문구·시험 점수·과제 확인·결석·보강은 위 학생에게만 저장되니, 다른 학생 것은 따로 고쳐주세요. 오늘 기록이 이미 있는 학생은 건너뜁니다.</p>
+    <p class="hint" style="margin:6px 0 0;">여기 고른 학생들에게도 교재·진도·과제·공통알림장이 같이 저장됩니다. 학생마다 <b>객관식 점수</b>를 옆 칸에 넣으면 같이 저장되고, 80점 미만이면 위에서 고른 재시험·점수 숨기기 설정이 그대로 적용됩니다. 개별 문구·과제 확인·결석·보강은 위 학생에게만 저장됩니다. 오늘 기록이 이미 있는 학생은 건너뜁니다.</p>
   </div>
 
   <div class="block">
@@ -1693,11 +1701,55 @@ function checkAuthResponse(res){
   }
   return res;
 }
+// ---------------- 가운데 진행 팝업: 시간이 걸리는 저장·불러오기는 화면 가운데에 표시 ----------------
+var busyCount = 0, busyTimer = null, busyStack = [];
+function busyEl(){
+  let el = document.getElementById('busyOverlay');
+  if(!el){
+    el = document.createElement('div');
+    el.id = 'busyOverlay';
+    el.innerHTML = '<div class="busy-card"><div class="busy-spin"></div><div id="busyLabel"></div><div id="busyDetail"></div></div>';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function busyStart(label, delay){
+  busyCount++; busyStack.push(label || '처리하는 중');
+  document.getElementById('busyLabel') || busyEl();
+  document.getElementById('busyLabel').textContent = busyStack[busyStack.length-1] + '…';
+  if(busyCount === 1){
+    clearTimeout(busyTimer);
+    busyTimer = setTimeout(()=>{ if(busyCount > 0) busyEl().classList.add('show'); }, delay == null ? 450 : delay);
+  }
+}
+function busyEnd(){
+  busyCount = Math.max(0, busyCount - 1); busyStack.pop();
+  if(busyCount === 0){ clearTimeout(busyTimer); const el = document.getElementById('busyOverlay'); if(el){ el.classList.remove('show'); document.getElementById('busyDetail').textContent = ''; } }
+  else document.getElementById('busyLabel').textContent = busyStack[busyStack.length-1] + '…';
+}
+function busyDetail(t){ busyEl(); document.getElementById('busyDetail').textContent = t || ''; }
+// 여러 개를 차례로 처리할 때: await busyRun('진도 지우는 중', async step => { step(1, 5); ... })
+async function busyRun(label, fn){
+  busyStart(label, 0);
+  try{ return await fn((i, n)=>busyDetail(`${i} / ${n}`)); }
+  finally{ busyEnd(); }
+}
+var BUSY_LABEL = {
+  addRecord:'수업기록 저장하는 중', updateRecordFields:'수업기록 고치는 중', deleteRecord:'수업기록 지우는 중',
+  updateCurriculum:'과제DB 저장하는 중', addCurriculumBatch:'과제DB 저장하는 중',
+  addStudent:'학생 저장하는 중', updateStudent:'학생 정보 저장하는 중', deleteStudent:'학생 지우는 중',
+  saveSettings:'설정 저장하는 중', backupNow:'백업하는 중', purgeRecords:'오래된 기록 정리하는 중',
+  addGeneralEvent:'일정 저장하는 중', deleteGeneralEvent:'일정 지우는 중', syncGeneralEvent:'캘린더에 넣는 중', syncMissingCalendar:'캘린더에 넣는 중',
+  updateTimetableCell:'시간표 저장하는 중', deleteTtOverride:'시간표 되돌리는 중', waiveAbsence:'보강 정리하는 중',
+  changePassword:'비밀번호 바꾸는 중', deleteCurriculum:'과제DB 지우는 중'
+};
 async function apiGet(){
   if(!CONFIG.webAppUrl) return null;
   const qs = new URLSearchParams({ action:'getData', authKey: API_KEY });
   if(LOAD_ALL_RECORDS) qs.set('all', '1');
-  return checkAuthResponse(await fetchJsonRetry(CONFIG.webAppUrl + '?' + qs.toString()));
+  busyStart('자료 불러오는 중', 700);
+  try{ return checkAuthResponse(await fetchJsonRetry(CONFIG.webAppUrl + '?' + qs.toString())); }
+  finally{ busyEnd(); }
 }
 async function apiGetAction(action, params){
   if(!CONFIG.webAppUrl) throw new Error('설정 탭에서 웹앱 URL을 먼저 입력해주세요');
@@ -1709,7 +1761,9 @@ async function apiPost(action, params){
   // reqId: 재시도로 같은 요청이 두 번 가도 서버에서 한 번만 처리
   const reqId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const body = new URLSearchParams({ action, authKey: API_KEY, reqId, ...params });
-  return checkAuthResponse(await fetchJsonRetry(CONFIG.webAppUrl, { method:'POST', body }));
+  busyStart(BUSY_LABEL[action] || '저장하는 중');
+  try{ return checkAuthResponse(await fetchJsonRetry(CONFIG.webAppUrl, { method:'POST', body })); }
+  finally{ busyEnd(); }
 }
 // 새 서버(이번 버전 Apps Script)에서만 되는 기능인지
 function serverIsNew(){ return !!(DATA && DATA.version); }
@@ -2507,6 +2561,7 @@ function resetRecordForm(){
   renderConceptToggle();
   document.getElementById('quizScore').value = '';
   try{ lowScoreMode = localStorage.getItem('lowScoreMode') || 'show'; }catch(e){ lowScoreMode = 'show'; }
+  quizPassSuffix = '';
   setRetest(false, '', false);
   ['absentDate','absentTime','absentEndTime','makeupDate','makeupTime','makeupEndTime','makeupClassTime','makeupClassEndTime'].forEach(id=>document.getElementById(id).value='');
   updateDateDisplay('absent');
@@ -2570,7 +2625,7 @@ function selectStudent(name){
     document.getElementById('commonNoticeText').value = existing['알림장내용'] || '';
     conceptResult = existing['개념암기결과'] || '';
     renderConceptToggle();
-    { const q = parseQuiz(existing['객관식점수']); document.getElementById('quizScore').value = q.score; lowScoreMode = q.hidden ? 'hide' : 'show'; setRetest(q.retest, q.date, !!q.score); }
+    { const q = parseQuiz(existing['객관식점수']); quizPassSuffix = q.passed ? ' 통과' + (q.passScore ? ' ' + q.passScore : '') : ''; document.getElementById('quizScore').value = q.score; lowScoreMode = q.hidden ? 'hide' : 'show'; setRetest(q.retest, q.date, !!q.score); }
     document.getElementById('absentDate').value = toDateInputValue(existing['결석일자']);
     document.getElementById('makeupDate').value = toDateInputValue(existing['보강일자']);
     document.getElementById('makeupTime').value = toTimeInputValue(existing['보강시간']);
@@ -2718,22 +2773,39 @@ var extraLessons = [];
 function allLessons(){ return form.lesson ? [form.lesson].concat(extraLessons) : []; }
 function lessonNameAll(){ return allLessons().map(l=>l.lesson).join(', '); }
 // "진도교재 8~17쪽 / 시험대비교재 5~9쪽" 여러 개 → 교재별로 쪽 범위를 모아 이어지면 합침
+// 같은 책을 부르는 말은 하나로 묶음: 책·진도책·진도교재·교재·본책 → 진도교재 / 시험대비·시험대비교재 → 시험대비교재
+function hwBookKey(label){
+  const l = String(label||'').replace(/\s+/g,'');
+  if(/시험대비|시대/.test(l)) return 'exam';
+  if(/^(진도교재|진도책|진도|교재|책|본책|기본서|기본책|개념책)$/.test(l)) return 'main';
+  return 'x:' + l;
+}
+// "진도책 4-9 시험대비교재 5-7" / "진도교재 8~17쪽 / 시험대비교재 5~9쪽" 여러 개 → 교재별로 쪽을 모아 이어지면 합침
 function mergeHomework(list){
   const groups = [], other = [];
+  const RE = /([가-힣A-Za-z]+)\s*(?:p\.?\s*)?(\d+(?:\s*[~\-–]\s*\d+)?(?:\s*,\s*\d+(?:\s*[~\-–]\s*\d+)?)*)\s*(쪽|페이지|p)?(?![가-힣A-Za-z\d~\-–])(?!\s*,\s*\d)/g;
   list.forEach(hw=>{
-    String(hw||'').split(/\s*\/\s*/).map(x=>x.trim()).filter(Boolean).forEach(part=>{
-      const m = part.match(/^(.*?)\s*(\d+)\s*(?:[~\-–]\s*(\d+))?\s*쪽$/);
-      if(!m || !m[1]){ if(!other.includes(part)) other.push(part); return; }
-      let g = groups.find(x=>x.label===m[1]);
-      if(!g){ g = {label:m[1], r:[]}; groups.push(g); }
-      g.r.push([+m[2], +(m[3]||m[2])]);
+    String(hw||'').split(/\s*(?:\/|\n)\s*/).map(x=>x.trim()).filter(Boolean).forEach(seg=>{
+      let left = seg, found = false, m;
+      RE.lastIndex = 0;
+      while((m = RE.exec(seg))){
+        found = true;
+        const key = hwBookKey(m[1]);
+        let g = groups.find(x=>x.key===key);
+        if(!g){ g = { key, label:m[1], dash: /-/.test(m[2]) && !/~/.test(m[2]) ? '-' : '~', unit: m[3] || '', r:[] }; groups.push(g); }
+        m[2].split(/\s*,\s*/).forEach(t=>{ const q = t.split(/\s*[~\-–]\s*/).map(Number); g.r.push([q[0], q[1] || q[0]]); });
+        left = left.replace(m[0], ' ');
+      }
+      left = left.replace(/^[\s,·]+|[\s,·]+$/g,'').trim();
+      if(!found){ if(!other.includes(seg)) other.push(seg); }
+      else if(left && /[가-힣A-Za-z]/.test(left) && !other.includes(left)) other.push(left);
     });
   });
   const out = groups.map(g=>{
     g.r.sort((a,b)=>a[0]-b[0]);
     const mr = [];
     g.r.forEach(([a,b])=>{ const l = mr[mr.length-1]; if(l && a <= l[1]+1) l[1] = Math.max(l[1], b); else mr.push([a,b]); });
-    return g.label + ' ' + mr.map(([a,b])=> a===b ? `${a}` : `${a}~${b}`).join(', ') + '쪽';
+    return g.label + ' ' + mr.map(([a,b])=> a===b ? `${a}` : `${a}${g.dash}${b}`).join(', ') + g.unit;
   });
   return out.concat(other).join(' / ');
 }
@@ -3097,6 +3169,7 @@ function retestText(){
 function quizCell(){
   const qs = document.getElementById('quizScore').value.trim();
   if(!qs) return qs;
+  if(retestOn && quizPassSuffix){ const d0 = document.getElementById('retestDate').value; return qs + ' 재시험' + (d0 ? ' ' + d0 : '') + (lowScoreMode === 'hide' ? ' 비공개' : '') + quizPassSuffix; }
   if(!retestOn) return (lowScoreMode === 'hide' && parseFloat(qs) < RETEST_CUT) ? qs + ' 비공개' : qs;
   const d = document.getElementById('retestDate').value;
   return qs + ' 재시험' + (d ? ' ' + d : '') + (lowScoreMode === 'hide' ? ' 비공개' : '');
@@ -3105,12 +3178,22 @@ function parseQuiz(v){
   const t = String(v == null ? '' : v).trim();
   const n = t.match(/^-?\d+(\.\d+)?/);
   const d = t.match(/\d{4}-\d{2}-\d{2}/);
-  return { score: n ? n[0] : '', retest: /재시험/.test(t), date: d ? d[0] : '', hidden: /비공개/.test(t) };
+  const ps = t.match(/통과(?:\s*(\d+(?:\.\d+)?))?/);
+  return { score: n ? n[0] : '', retest: /재시험/.test(t), date: d ? d[0] : '', hidden: /비공개/.test(t), passed: !!ps, passScore: ps && ps[1] ? ps[1] : '' };
 }
+function buildQuizCell(q){
+  if(!q.score) return '';
+  let t = q.score;
+  if(q.retest) t += ' 재시험' + (q.date ? ' ' + q.date : '');
+  if(q.hidden) t += ' 비공개';
+  if(q.retest && q.passed) t += ' 통과' + (q.passScore ? ' ' + q.passScore : '');
+  return t;
+}
+var quizPassSuffix = '';   // 이미 재시험 통과한 기록을 다시 저장해도 통과 표시가 남게
 function fmtQuiz(v){
   const q = parseQuiz(v);
   if(!q.score) return String(v||'-') + '점';
-  return q.score + '점' + (q.retest ? ` <b style="color:#B4532A;">🔁 재시험${q.date ? ' ' + fmtMD(q.date) : ''}</b>` : '') + (q.hidden ? ' <span style="opacity:.7;">(알림장 점수 숨김)</span>' : '');
+  return q.score + '점' + (q.retest ? (q.passed ? ` <b style="color:#2e8b57;">✅ 재시험 통과${q.passScore ? ' ' + q.passScore + '점' : ''}</b>` : ` <b style="color:#B4532A;">🔁 재시험${q.date ? ' ' + fmtMD(q.date) : ''}</b>`) : '') + (q.hidden ? ' <span style="opacity:.7;">(알림장 점수 숨김)</span>' : '');
 }
 // 재시험 선택·날짜도 바꾸기 전까지 다른 학생에게 그대로 (이 기기에 기억)
 var retestDecided = false;
@@ -3138,6 +3221,7 @@ function renderRetest(){
   document.getElementById('retest_no').classList.toggle('on', low && !retestOn);
   document.getElementById('retestDateRow').style.display = retestOn ? '' : 'none';
   document.getElementById('score_show').classList.toggle('on', lowScoreMode !== 'hide');
+  if(typeof renderExtras === 'function' && Array.isArray(extraStudents) && extraStudents.length && !(document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('exScore'))) renderExtras();
   document.getElementById('score_hide').classList.toggle('on', lowScoreMode === 'hide');
   const pv = document.getElementById('scoreHidePreview');
   if(pv) pv.textContent = low ? '알림장에는 → ' + quizNoticeText(v) : '';
@@ -4727,7 +4811,7 @@ async function updateRecordFieldsApi(record, fields){
     const res = await apiPost('updateRecordFields', { rowNum: record._rowNum, studentName: record['학생이름'], fields: JSON.stringify(fields) });
     if(res.error){ toast(res.error); return false; }
     // 서버 응답을 기다리지 않고 화면에 바로 반영되도록 로컬 데이터도 갱신
-    const fieldNameMap = { absentDate:'결석일자', makeupDate:'보강일자', makeupTime:'보강시간', absentTime:'결석시간', absentEndTime:'결석종료시간', makeupEndTime:'보강종료시간', makeupClassTime:'보강수업시간', makeupClassEndTime:'보강수업종료시간', absentEventId:'결석캘린더ID', makeupEventId:'보강캘린더ID' };
+    const fieldNameMap = { absentDate:'결석일자', makeupDate:'보강일자', makeupTime:'보강시간', absentTime:'결석시간', absentEndTime:'결석종료시간', makeupEndTime:'보강종료시간', makeupClassTime:'보강수업시간', makeupClassEndTime:'보강수업종료시간', absentEventId:'결석캘린더ID', makeupEventId:'보강캘린더ID', quizScore:'객관식점수' };
     Object.keys(fields).forEach(k=>{
       if(fieldNameMap[k]) record[fieldNameMap[k]] = fields[k];
     });
@@ -5619,9 +5703,13 @@ async function migrateSheetCurriculum(){
   if(!jobs.length) return;
   curriMigrating = true;
   let ok = 0;
-  for(const j of jobs){
-    try{ const r = await apiPost('updateCurriculum', j); if(!r.error) ok++; }catch(e){}
-  }
+  await busyRun('과제DB 진도 정리하는 중', async step=>{
+    let n = 0;
+    for(const j of jobs){
+      step(++n, jobs.length);
+      try{ const r = await apiPost('updateCurriculum', j); if(!r.error) ok++; }catch(e){}
+    }
+  });
   curriMigrating = false;
   if(ok){ toast(`과제DB 진도 ${ok}개를 고쳤어요 (진도명 아라비아숫자 · 진도교재는 내신쑥쑥부터)`); await loadData(); }
 }
@@ -5630,7 +5718,7 @@ async function migrateSheetCurriculum(){
 // → 진도 목록에는 안 나오고, 알림장 검색에는 나옴. 알림장도 지우면 알림장 칸까지 비움.
 var ARCH_RE = /^\[지운진도[^\]]*\]\s*/;
 function splitArchivedLessons(){
-  DATA.archivedLessons = [];
+  DATA.archivedLessons = []; DATA.blankArchived = [];
   const cur = DATA.curriculum || {};
   Object.keys(cur).forEach(book=>{
     const keep = [];
@@ -5638,12 +5726,24 @@ function splitArchivedLessons(){
       const name = String(l && l.lesson || '');
       if(ARCH_RE.test(name)){
         if(String(l.commonNotice||'').trim()) DATA.archivedLessons.push({ book, raw:name, lesson:name.replace(ARCH_RE,''), commonNotice:l.commonNotice });
+        else DATA.blankArchived.push({ book, raw:name });
       } else keep.push(l);
     });
     if(keep.length) cur[book] = keep; else delete cur[book];
   });
 }
 function cmBook(){ return form.book; }
+function canDeleteCurri(){ return !!(DATA && DATA.version && DATA.version >= '2026-12-15'); }
+// 예전에 알림장까지 지워서 시트에 남은 빈 [지운진도] 줄은 새 서버면 자동으로 정리
+async function cleanBlankArchived(){
+  if(!canDeleteCurri() || !(DATA.blankArchived||[]).length) return;
+  const byBook = {};
+  DATA.blankArchived.forEach(x=>{ (byBook[x.book] = byBook[x.book] || []).push(x.raw); });
+  DATA.blankArchived = [];
+  for(const book of Object.keys(byBook)){
+    try{ await apiPost('deleteCurriculum', { book, lessons: JSON.stringify(byBook[book]) }); }catch(e){}
+  }
+}
 function renderCurriManage(){
   const book = cmBook();
   document.getElementById('cmBookName').textContent = book;
@@ -5666,7 +5766,9 @@ function renderCurriManage(){
     const a = arch[+b.dataset.cmDelnote];
     if(!confirm(`「${a.lesson}」의 알림장 내용까지 지울까요? 되돌릴 수 없어요.`)) return;
     b.disabled = true;
-    const r = await apiPost('updateCurriculum', { book:a.book, lesson:a.raw, homework:'', commonNotice:'' });
+    const r = canDeleteCurri()
+      ? await apiPost('deleteCurriculum', { book:a.book, lesson:a.raw })
+      : await apiPost('updateCurriculum', { book:a.book, lesson:a.raw, homework:'', commonNotice:'' });
     if(r.error){ toast(r.error); b.disabled = false; return; }
     DATA.archivedLessons = DATA.archivedLessons.filter(x=>x !== a);
     toast('알림장도 지웠어요'); renderCurriManage();
@@ -5692,14 +5794,32 @@ document.getElementById('cmAll').addEventListener('change', e=>{ document.queryS
 document.getElementById('cmDelete').addEventListener('click', async ()=>{
   const book = cmBook();
   const list = (DATA.curriculum[book] || []).filter(l=>!l.builtin);
-  const picked = [...document.querySelectorAll('.cmChk')].filter(c=>c.checked).map(c=>list[+c.dataset.i]);
+  let picked = [...document.querySelectorAll('.cmChk')].filter(c=>c.checked).map(c=>list[+c.dataset.i]);
   if(!picked.length){ toast('지울 진도를 체크해 주세요'); return; }
   if(!confirm(`진도 ${picked.length}개와 그 숙제를 목록에서 지울까요?\n알림장 내용은 남겨 둬요.`)) return;
   const btn = document.getElementById('cmDelete'); btn.disabled = true;
   const stamp = new Date(Date.now() + 9*3600e3).toISOString().slice(0,16).replace('T',' ');
   let ok = 0, n = 0;
+  busyStart('진도 지우는 중', 0);
+  const drop = l => {
+    DATA.curriculum[book] = (DATA.curriculum[book] || []).filter(x=>x !== l);
+    if(form.lesson === l || extraLessons.includes(l)){
+      if(form.lesson === l) form.lesson = extraLessons.shift() || null; else extraLessons = extraLessons.filter(x=>x !== l);
+      renderLessonChip(); updateCurriButtonVisibility();
+    }
+  };
+  if(canDeleteCurri()){
+    const noNote = picked.filter(l=>!String(l.commonNotice||'').trim());
+    if(noNote.length){
+      try{
+        const r = await apiPost('deleteCurriculum', { book, lessons: JSON.stringify(noNote.map(l=>l.lesson)) });
+        if(!r.error){ noNote.forEach(drop); ok += noNote.length; picked = picked.filter(l=>!noNote.includes(l)); }
+      }catch(e){}
+    }
+  }
+  const total = picked.length + ok;
   for(const l of picked){
-    n++; btn.textContent = `지우는 중… ${n}/${picked.length}`;
+    n++; btn.textContent = `지우는 중… ${n}/${picked.length}`; busyDetail(`${n} / ${picked.length}`);
     const raw = `[지운진도 ${stamp}${picked.length>1 ? ' #' + n : ''}] ${l.lesson}`;
     try{
       const r = await apiPost('updateCurriculum', { book, lesson:l.lesson, newLesson:raw, homework:'' });
@@ -5713,8 +5833,9 @@ document.getElementById('cmDelete').addEventListener('click', async ()=>{
       }
     }catch(e){}
   }
+  busyEnd();
   btn.disabled = false; btn.textContent = '선택한 진도·숙제 지우기';
-  toast(ok === picked.length ? `진도 ${ok}개를 지웠어요 (알림장은 남겨 뒀어요)` : `${picked.length}개 중 ${ok}개만 지웠어요`);
+  toast(ok === total ? `진도 ${ok}개를 지웠어요 (알림장이 있던 진도는 알림장을 남겨 뒀어요)` : `${total}개 중 ${ok}개만 지웠어요`);
   renderCurriManage();
 });
 
@@ -5765,7 +5886,7 @@ document.getElementById('noticeSearchInput').addEventListener('input', renderNot
 document.getElementById('noticeSearchBox').addEventListener('toggle', ()=>{ if(document.getElementById('noticeSearchBox').open){ renderNoticeSearch(); document.getElementById('noticeSearchInput').focus(); } });
 function afterDataLoaded(){
   renderRecordHome();
-  setTimeout(()=>{ migrateSheetCurriculum(); }, 500);
+  setTimeout(async ()=>{ await migrateSheetCurriculum(); cleanBlankArchived(); }, 500);
   if(document.getElementById('view-manage').classList.contains('active')) renderProgressBoard();
   loadNoticeTemplatesFromServer();
   renderBackupInfo();
@@ -5786,7 +5907,67 @@ function recDate(r){ return String(r['작성일시'] || '').slice(0,10); }
 function daysAgo(k){ return Math.round((new Date(todayStr() + 'T00:00:00') - new Date(k + 'T00:00:00')) / 864e5); }
 
 // ---------------- ⑤ 보강 남은 결석 알림 + ⑧ 오늘 수업 순서 ----------------
+// ---------------- 재시험 남은 학생 ----------------
+function canMarkRetest(){ return !!(DATA && DATA.version && DATA.version >= '2026-12-15'); }
+function rtLocalKey(r){ return 'rtDone|' + r['학생이름'] + '|' + String(r['작성일시']||'').slice(0,16); }
+function pendingRetests(){
+  const out = [];
+  const since = new Date(Date.now() - 90*86400e3).toISOString().slice(0,10);
+  (DATA.records || []).forEach(r=>{
+    const q = parseQuiz(r['객관식점수']);
+    if(!q.retest || q.passed) return;
+    if(String(r['작성일시']||'').slice(0,10) < since) return;
+    try{ if(localStorage.getItem(rtLocalKey(r))) return; }catch(e){}
+    out.push({ r, q });
+  });
+  return out.sort((a,b)=> String(a.q.date || '9').localeCompare(String(b.q.date || '9')) || String(a.r['작성일시']).localeCompare(String(b.r['작성일시'])));
+}
+function renderRetestPanel(){
+  const box = document.getElementById('rtAlert');
+  if(!box) return;
+  const list = pendingRetests();
+  if(!list.length){ box.innerHTML = ''; return; }
+  const today = todayStr();
+  const due = list.filter(x=>x.q.date && x.q.date <= today).length;
+  const wasOpen = !!(document.getElementById('rtBox') && document.getElementById('rtBox').open);
+  box.innerHTML = `<details id="rtBox" class="mk-alert" style="display:block; cursor:default;" ${wasOpen ? 'open' : ''}>
+    <summary style="cursor:pointer; list-style:none; display:flex; gap:6px; align-items:center;">🔁 <span>재시험 남은 학생 <b>${list.length}명</b>${due ? ` · <b style="color:#B4532A;">오늘까지 ${due}명</b>` : ''}</span><span style="margin-left:auto; font-size:12.5px; white-space:nowrap;">펼치기 ▾</span></summary>
+    <div style="margin-top:8px;">${list.map((x,i)=>{
+      const d = x.q.date, tag = !d ? '<span style="opacity:.6;">날짜 미정</span>' : d < today ? `<b style="color:#c0392b;">${fmtMD(d)} 지남</b>` : d === today ? '<b style="color:#B4532A;">오늘</b>' : fmtMD(d);
+      return `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:7px 0; border-top:1px solid rgba(0,0,0,.06);">
+        <span style="min-width:0; flex:1;"><b>${escapeHtml(x.r['학생이름'])}</b> <span style="font-size:12.5px; opacity:.75;">${fmtMD(String(x.r['작성일시']).slice(0,10))} ${escapeHtml(x.r['오늘진도']||'')} · ${x.q.score}점</span> · 재시험 ${tag}</span>
+        <button class="btn sm teal" data-rt-pass="${i}">통과</button><button class="btn sm" data-rt-again="${i}">다시</button></div>`;
+    }).join('')}
+    ${canMarkRetest() ? '' : '<p class="hint" style="margin:6px 0 0;">지금은 이 기기에만 기억돼요. Apps Script를 새 버전으로 배포하면 모든 기기에 같이 남아요.</p>'}</div></details>`;
+  const setCell = async (x, q2, msg)=>{
+    if(!canMarkRetest()){
+      if(!q2.passed){ toast('재시험 날짜 바꾸기는 Apps Script를 새 버전으로 배포하면 돼요'); return; }
+      try{ localStorage.setItem(rtLocalKey(x.r), '1'); }catch(e){}
+      toast(msg + ' (이 기기에만 기억돼요)'); renderRetestPanel(); return;
+    }
+    const ok = await updateRecordFieldsApi(x.r, { quizScore: buildQuizCell(q2) });
+    if(ok){ toast(msg); renderRetestPanel(); }
+  };
+  box.querySelectorAll('[data-rt-pass]').forEach(b=>b.addEventListener('click', ()=>{
+    const x = list[+b.dataset.rtPass];
+    const sc = prompt(`${x.r['학생이름']} 재시험 점수 (비워도 돼요)`, '');
+    if(sc === null) return;
+    setCell(x, Object.assign({}, x.q, { passed:true, passScore: (sc.match(/\d+(\.\d+)?/)||[''])[0] }), `${x.r['학생이름']} 재시험 통과로 표시했어요`);
+  }));
+  box.querySelectorAll('[data-rt-again]').forEach(b=>b.addEventListener('click', ()=>{
+    const x = list[+b.dataset.rtAgain];
+    const v = prompt(`${x.r['학생이름']} 다음 재시험 날짜 (예: 12/18, 비우면 날짜 미정)`, '');
+    if(v === null) return;
+    let date = '';
+    const m1 = v.match(/(\d{4})-(\d{1,2})-(\d{1,2})/), m2 = v.match(/(\d{1,2})\s*[\/.월-]\s*(\d{1,2})/);
+    const pad = n => String(n).padStart(2,'0');
+    if(m1) date = `${m1[1]}-${pad(m1[2])}-${pad(m1[3])}`;
+    else if(m2){ const y = +today.slice(0,4); let cand = `${y}-${pad(m2[1])}-${pad(m2[2])}`; if(cand < today && +m2[1] < 3 && +today.slice(5,7) > 10) cand = `${y+1}-${pad(m2[1])}-${pad(m2[2])}`; date = cand; }
+    setCell(x, Object.assign({}, x.q, { date }), `${x.r['학생이름']} 재시험을 ${date ? fmtMD(date) + '로' : '날짜 미정으로'} 다시 잡았어요`);
+  }));
+}
 async function renderRecordHome(){
+  renderRetestPanel();
   // 보강 알림
   const alertBox = document.getElementById('mkAlert');
   const need = studentsNeedingMakeup();
@@ -5982,12 +6163,46 @@ document.getElementById('tplSave').addEventListener('click', async ()=>{
 });
 
 // ---------------- ④ 여러 학생 한 번에 저장 ----------------
-let extraStudents = [];
-function clearExtras(){ extraStudents = []; renderExtras(); }
+var extraStudents = [], extraScores = {};
+function clearExtras(){ extraStudents = []; extraScores = {}; renderExtras(); }
+// 함께 저장하는 학생의 점수: 80점 미만이면 위 학생에서 고른 재시험·점수 숨기기 그대로
+function extraRetestSetting(){
+  const v = document.getElementById('quizScore').value.trim();
+  const mainLow = v !== '' && parseFloat(v) < RETEST_CUT;
+  const on = mainLow ? retestOn : lsGet('retestPref') === 'yes';
+  let date = document.getElementById('retestDate').value;
+  if(!mainLow){ const dp = lsGet('retestDatePref'); date = dp && dp >= todayIso() ? dp : ''; }
+  return { on, date, hide: lowScoreMode === 'hide' };
+}
+function extraQuizCell(sc){
+  sc = String(sc||'').trim(); if(!sc) return '';
+  const low = parseFloat(sc) < RETEST_CUT, st = extraRetestSetting();
+  if(!low) return sc;
+  return buildQuizCell({ score: sc, retest: st.on, date: st.date, hidden: st.hide });
+}
+function extraQuizNotice(sc){
+  sc = String(sc||'').trim(); if(!sc) return '';
+  const low = parseFloat(sc) < RETEST_CUT, st = extraRetestSetting();
+  if(!low) return `객관식 ${sc}점`;
+  if(st.hide) return st.on ? `${RETEST_CUT}점 미만 재시험` + (st.date ? ` ${fmtMD(st.date)}` : '') : `객관식 ${RETEST_CUT}점 미만`;
+  return `객관식 ${sc}점` + (st.on ? ` → ${RETEST_CUT}점 미만 재시험` + (st.date ? ` ${fmtMD(st.date)}` : '') : '');
+}
 function renderExtras(){
   const box = document.getElementById('extraChips');
-  box.innerHTML = extraStudents.map((n,i)=>`<span class="extra-chip">${escapeHtml(n)}${findTodayRecord(n) ? ' <span style="font-size:11px; opacity:.7;">(오늘 기록 있음)</span>' : ''}<button type="button" data-x="${i}">✕</button></span>`).join('');
-  box.querySelectorAll('[data-x]').forEach(b=>b.addEventListener('click', ()=>{ extraStudents.splice(+b.dataset.x, 1); renderExtras(); }));
+  box.innerHTML = extraStudents.length ? `<div style="margin-top:8px;">${extraStudents.map((n,i)=>{
+      const sc = extraScores[n] || '';
+      const low = sc !== '' && parseFloat(sc) < RETEST_CUT;
+      return `<div style="display:flex; gap:8px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line,#e6eaf0);">
+        <b style="min-width:64px;">${escapeHtml(n)}</b>${findTodayRecord(n) ? '<span style="font-size:11px; opacity:.7;">(오늘 기록 있음)</span>' : ''}
+        <input type="number" inputmode="numeric" class="exScore" data-n="${escapeHtml(n)}" value="${escapeHtml(sc)}" placeholder="점수" style="width:80px; margin:0 0 0 auto; padding:6px 8px;">
+        <span class="exNote" style="font-size:11.5px; color:#B4532A; min-width:70px;">${low ? escapeHtml(extraQuizNotice(sc)) : ''}</span>
+        <button type="button" class="btn sm" data-x="${i}" style="padding:4px 8px;">✕</button></div>`; }).join('')}</div>` : '';
+  box.querySelectorAll('[data-x]').forEach(b=>b.addEventListener('click', ()=>{ const n = extraStudents.splice(+b.dataset.x, 1)[0]; delete extraScores[n]; renderExtras(); }));
+  box.querySelectorAll('.exScore').forEach(inp=>inp.addEventListener('input', ()=>{
+    extraScores[inp.dataset.n] = inp.value.trim();
+    const low = inp.value.trim() !== '' && parseFloat(inp.value) < RETEST_CUT;
+    inp.parentNode.querySelector('.exNote').textContent = low ? extraQuizNotice(inp.value) : '';
+  }));
 }
 const extraSearch = document.getElementById('extraSearch'), extraDropdown = document.getElementById('extraDropdown');
 function renderExtraDropdown(){
@@ -6008,13 +6223,19 @@ async function saveExtras(base){
   if(!extraStudents.length) return '';
   const common = document.getElementById('commonNoticeText').value.trim();
   const saved = [], skipped = [], failed = [];
+  busyStart('함께 저장하는 학생 기록 저장하는 중', 0);
+  let k = 0;
   for(const n of extraStudents){
+    busyDetail(`${++k} / ${extraStudents.length} · ${n}`);
     if(findTodayRecord(n)){ skipped.push(n); continue; }
-    const p = { studentName:n, textbook:base.textbook, progress:base.progress, homework:base.homework, noticeContent:common,
-      conceptResult:'', quizScore:'', absentDate:'', makeupDate:'', makeupTime:'', makeupEndTime:'', makeupClassTime:'', makeupClassEndTime:'',
+    const sc = extraScores[n] || '';
+    const qn = extraQuizNotice(sc);
+    const p = { studentName:n, textbook:base.textbook, progress:base.progress, homework:base.homework, noticeContent:[common, qn ? `(${qn})` : ''].filter(Boolean).join(' '),
+      conceptResult:'', quizScore: extraQuizCell(sc), absentDate:'', makeupDate:'', makeupTime:'', makeupEndTime:'', makeupClassTime:'', makeupClassEndTime:'',
       absentTime:'', absentEndTime:'', memo:'', hwCheck:'' };
     try{ const r = await apiPost('addRecord', p); if(r.error) failed.push(n); else saved.push(n); }catch(e){ failed.push(n); }
   }
+  busyEnd();
   clearExtras();
   return (saved.length ? ` · 함께 저장: ${saved.join(', ')}` : '') + (skipped.length ? ` · 오늘 기록이 있어 건너뜀: ${skipped.join(', ')}` : '') + (failed.length ? ` · 저장 실패: ${failed.join(', ')}` : '');
 }

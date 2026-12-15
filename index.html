@@ -2889,6 +2889,66 @@ function mergeHomework(list){
   });
   return out.concat(othOut.length ? [othOut.join(', ')] : []).join(' / ');
 }
+// ---- 공통알림장 합치기: 진도 여러 개의 알림장을 한 편의 글로 ----
+//  1) 첫 문장 "금일 %%학생 과학 수업에서는 A에 대해 공부해 보았습니다." → "A에 이어 B까지 공부해 보았습니다."
+//  2) 배운 내용 문장은 진도 순서대로, 같은 문장·거의 같은 문장은 한 번만
+//  3) 학생 태도·과제 이야기(%%학생은 …)는 마지막 진도 것만 맨 뒤에
+function ntSentences(t){
+  return String(t||'').replace(/\s+/g,' ').trim().split(/(?<=[.!?。])\s+(?=\S)/).map(x=>x.trim()).filter(Boolean);
+}
+var NT_INTRO_RE = /^(금일|오늘)\s*(%%학생)?\s*과학\s*(수업|시간|수업시간)\s*(에서는|에는|은|는)\s*(.+?)\s*(에 대해|에 대하여|을|를)\s*(공부해|배워|학습해)\s*보았습니다\.?$/;
+var NT_INTRO2_RE = /^(금일|오늘)\s*(%%학생)?\s*과학\s*(수업|시간|수업시간)\s*(에서는|에는|은|는)\s*(.+?)\s*(에 대해|에 대하여|을|를)\s*(?:공부해|배워|학습해)\s*보고\s*(.+)$/;
+// 학생 태도·과제 이야기 (그날 학생 이야기라 마지막 진도 것만 남김)
+function ntIsStudent(t){ return /%%학생(은|이|과|의|도)|수업\s*태도|과제|이해도|잘했습니다|통과|하원|보강 시간/.test(t); }
+function ntNorm(t){ return t.replace(/[\s.,~·]/g,''); }
+function mergeNotices(list){
+  const topics = [], content = [], student = [];
+  let introHead = '금일 %%학생 과학 수업에서는';
+  list.forEach((txt, li)=>{
+    const ss = ntSentences(txt), mine = [];
+    ss.forEach((sen, si)=>{
+      const m = sen.match(NT_INTRO_RE) || sen.match(NT_INTRO2_RE);
+      if(m && si === 0){
+        if(li === 0) introHead = `${m[1]} ${m[2] ? m[2] + ' ' : ''}과학 ${m[3]}${m[4]}`.replace(/\s+/g,' ');
+        topics.push(m[5].trim());
+        if(sen.match(NT_INTRO2_RE) && !sen.match(NT_INTRO_RE)) content.push(sen.match(NT_INTRO2_RE)[7].trim());   // "…를 공부해보고 문제풀이도 함께 해 보았습니다" → 뒷부분은 내용 문장으로
+        return;
+      }
+      if(ntIsStudent(sen)) mine.push(sen); else content.push(sen);
+    });
+    if(mine.length) student.splice(0, student.length, ...mine);   // 학생 이야기는 마지막 진도 것
+  });
+  // 같은 문장·한쪽이 다른 쪽에 들어가는 문장은 한 번만
+  const uniq = [];
+  content.forEach(c=>{
+    const n = ntNorm(c);
+    // 같은 문장, 한쪽이 다른 쪽에 들어간 문장, 앞부분 18자 이상이 같은 문장(비슷한 문장)은 하나만
+    const k = uniq.findIndex(u => { const un = ntNorm(u); if(un === n || un.includes(n) || n.includes(un)) return true;
+      let q = 0; while(q < un.length && q < n.length && un[q] === n[q]) q++; return q >= 15; });
+    if(k === -1) uniq.push(c);
+    else if(ntNorm(c).length > ntNorm(uniq[k]).length) uniq[k] = c;
+  });
+  // 다른 주제에 다 들어가는 주제는 뺌 (예: "화성암~퇴적암" ⊂ "화성암, 퇴적암, 변성암 및 암석의 풍화")
+  const words = t => t.replace(/^.+?의\s/, '').split(/[\s~,·]+|및/).map(x=>x.trim()).filter(Boolean);
+  for(let i = topics.length - 1; i >= 0; i--){
+    const wi = words(topics[i]);
+    if(topics.some((u,j)=> j !== i && u.length >= topics[i].length && wi.every(w => words(u).includes(w)))) topics.splice(i, 1);
+  }
+  // 두 번째 주제부터 앞과 같은 "오투 2-1의 " 같은 머리말은 뺌
+  const t2 = topics.map((t,i)=>{
+    if(i === 0) return t;
+    // 앞 주제와 같은 머리말("오투 2-1의 ", "중2-1 과학 1단원 ")은 뺌
+    const pm = topics[0].match(/^(.+?의\s)/);
+    if(pm && t.startsWith(pm[1])) return t.slice(pm[1].length);
+    const a = topics[0].split(' '), b = t.split(' ');
+    let k = 0; while(k < a.length - 1 && k < b.length - 1 && a[k] === b[k]) k++;
+    return k > 0 ? b.slice(k).join(' ') : t;
+  });
+  let intro = '';
+  if(t2.length === 1) intro = `${introHead} ${t2[0]}에 대해 공부해 보았습니다.`;
+  else if(t2.length > 1) intro = `${introHead} ${t2.slice(0,-1).join(', ')}에 이어 ${t2[t2.length-1]}까지 공부해 보았습니다.`;
+  return [intro].concat(uniq, student).filter(Boolean).join(' ');
+}
 function hwMergeMode(){ try{ return localStorage.getItem('hwMergeMode') || 'merge'; }catch(e){ return 'merge'; } }
 function applyMergedLessons(){
   const ls = allLessons();
@@ -2897,7 +2957,8 @@ function applyMergedLessons(){
     : (hwMergeMode() === 'join' ? ls.map(l=>(l.homework||'').trim()).filter(Boolean).join(' / ') : mergeHomework(ls.map(l=>l.homework)));
   const nts = [];
   ls.forEach(l=>{ const t = (l.commonNotice||'').trim(); if(t && !nts.includes(t)) nts.push(t); });
-  document.getElementById('commonNoticeText').value = nts.join(' ');
+  document.getElementById('commonNoticeText').value = nts.length <= 1 ? (nts[0] || '')
+    : (hwMergeMode() === 'join' ? nts.join(' ') : mergeNotices(nts));
   if(hwCheck && typeof applyHwSentence === 'function') applyHwSentence();
 }
 function renderLessonChip(){
@@ -2905,8 +2966,8 @@ function renderLessonChip(){
   const badge = form.lesson.oneOff ? ' <span style="font-size:11px; opacity:.75; font-weight:400;">(일회성·목록 저장 안 함)</span>' : '';
   const ls = allLessons();
   lessonChip.innerHTML = ls.map((l,i)=>`<div class="selected-chip" style="margin:0 6px 6px 0;">${escapeHtml(l.lesson)}${i===0?badge:''} <button data-i="${i}" class="clearLessonOne">✕</button></div>`).join('')
-    + (ls.length > 1 ? '<div class="hint" style="margin:2px 0 6px;">진도 ' + ls.length + '개의 과제를 합쳤어요. 진도를 더 누르면 계속 추가돼요.</div>'
-        + '<div class="toggle-pair" style="max-width:360px;"><button type="button" class="pass' + (hwMergeMode()==='merge'?' on':'') + '" id="hwModeMerge">쪽수 합치기</button><button type="button" class="pass' + (hwMergeMode()==='join'?' on':'') + '" id="hwModeJoin">그냥 이어 쓰기</button></div>'
+    + (ls.length > 1 ? '<div class="hint" style="margin:2px 0 6px;">진도 ' + ls.length + '개의 숙제와 공통알림장을 합쳤어요. 진도를 더 누르면 계속 추가돼요.</div>'
+        + '<div class="toggle-pair" style="max-width:360px;"><button type="button" class="pass' + (hwMergeMode()==='merge'?' on':'') + '" id="hwModeMerge">숙제·알림장 합치기</button><button type="button" class="pass' + (hwMergeMode()==='join'?' on':'') + '" id="hwModeJoin">그냥 이어 쓰기</button></div>'
                      :                      '<div class="hint" style="margin:2px 0 0;">오늘 진도를 더 나갔으면 아래 진도 검색에서 진도를 더 누르세요. 과제가 합쳐져요.</div>');
   [['hwModeMerge','merge'],['hwModeJoin','join']].forEach(([id,m])=>{
     const b = document.getElementById(id);

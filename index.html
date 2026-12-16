@@ -3497,7 +3497,7 @@ function quizNoticeText(qs){
   const n = parseFloat(qs), low = !isNaN(n) && n < RETEST_CUT;
   if(low && lowScoreMode === 'hide'){
     const d = document.getElementById('retestDate').value;
-    return retestOn ? `${RETEST_CUT}점 미만 재시험` + (d ? ` ${fmtMD(d)}` : '') : `객관식 ${RETEST_CUT}점 미만`;
+    return retestOn ? `객관식 시험 ${RETEST_CUT}점 미만 재시험` + (d ? ` ${fmtMD(d)}` : '') : `객관식 시험 ${RETEST_CUT}점 미만`;
   }
   return `객관식 ${qs}점` + retestText();
 }
@@ -6681,7 +6681,7 @@ function extraQuizNotice(sc){
   sc = String(sc||'').trim(); if(!sc) return '';
   const low = parseFloat(sc) < RETEST_CUT, st = extraRetestSetting();
   if(!low) return `객관식 ${sc}점`;
-  if(st.hide) return st.on ? `${RETEST_CUT}점 미만 재시험` + (st.date ? ` ${fmtMD(st.date)}` : '') : `객관식 ${RETEST_CUT}점 미만`;
+  if(st.hide) return st.on ? `객관식 시험 ${RETEST_CUT}점 미만 재시험` + (st.date ? ` ${fmtMD(st.date)}` : '') : `객관식 시험 ${RETEST_CUT}점 미만`;
   return `객관식 ${sc}점` + (st.on ? ` → ${RETEST_CUT}점 미만 재시험` + (st.date ? ` ${fmtMD(st.date)}` : '') : '');
 }
 function renderExtras(){

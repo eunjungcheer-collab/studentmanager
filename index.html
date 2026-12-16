@@ -6223,14 +6223,16 @@ async function renderRecordHome(){
   const list = document.getElementById('todayList');
   // 학생별 오늘 수업 시간 (결석 등록할 때 결석 시간으로 씀)
   const timeOf = {};
-  rows.forEach(r => r.names.forEach(n => { if(!timeOf[n] || (r.kind !== 'test' && timeOf[n].kind === 'test')) timeOf[n] = { start:r.start, end:r.end, kind:r.kind }; }));
+  rows.slice().sort((a,b)=> a.start - b.start).forEach(r => r.names.forEach(n => { if(!timeOf[n] || (r.kind !== 'test' && timeOf[n].kind === 'test')) timeOf[n] = { start:r.start, end:r.end, kind:r.kind }; }));
   todayTimeOf = timeOf; todayAbsentRec = {};
   ev.absent.forEach(a => { todayAbsentRec[a.name] = a.record; });
-  const chip = n => {
+  // 출석·결석 버튼은 학생마다 한 번만: 그 학생의 첫 수업 칸에만 (결석 취소는 아래 결석 줄에서)
+  const chip = (n, r) => {
     const done = !!findTodayRecord(n), ab = absentNames.has(n), att = !done && !ab && attendedToday().includes(n);
     const en = escapeHtml(n);
-    const btns = ab ? `<button type="button" class="att-mini undo" data-att-undo="${en}">취소</button>`
-      : (done || att) ? '' : `<span class="att-pair"><button type="button" class="att-mini in" data-att-in="${en}">출석</button><button type="button" class="att-mini out" data-att-out="${en}">결석</button></span>`;
+    const t0 = timeOf[n], first = !r || !t0 || (r.start === t0.start && r.kind === t0.kind);
+    const btns = ab ? ''
+      : (done || att || !first) ? '' : `<span class="att-pair"><button type="button" class="att-mini in" data-att-in="${en}">출석</button><button type="button" class="att-mini out" data-att-out="${en}">결석</button></span>`;
     return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}"><span data-today-name="${en}">${done ? '✓ ' : att ? '🙋 ' : ''}${en}${ab ? ' (결석)' : ''}</span>${btns}</span>`;
   };
   if(!rows.length && !absentNames.size){
@@ -6250,7 +6252,7 @@ async function renderRecordHome(){
       const pos = (r, x0, w) => { const lw = w / r._lanes; return `top:${(r.start - h0*60)*PX + 1}px; height:${(r.end - r.start)*PX - 3}px; left:calc(${x0 + lw*r._lane}% + 2px); width:calc(${lw}% - 4px);`; };
       const blk = (r, x0, w) => `<div class="td-ev ${r.kind}" style="${pos(r, x0, w)}">
           <div class="td-t">${hm(r.start)}~${hm(r.end)}시${r.kind === 'test' ? '' : ' · ' + (KIND[r.kind] || '')}</div>
-          <div>${r.names.map(chip).join('')}${r.labels.map(l=>`<span style="font-size:12px; opacity:.8;">${escapeHtml(l)}</span>`).join(' ')}</div></div>`;
+          <div>${r.names.map(n => chip(n, r)).join('')}${r.labels.map(l=>`<span style="font-size:12px; opacity:.8;">${escapeHtml(l)}</span>`).join(' ')}</div></div>`;
       let lines = '', marks = '';
       for(let h = h0; h <= h1; h++){
         lines += `<div class="td-line" style="top:${(h - h0)*60*PX}px;"></div>`;

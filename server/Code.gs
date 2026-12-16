@@ -197,7 +197,7 @@ function doPost(e) {
 }
 
 // ================= 버전 · 비밀번호 · 설정 =================
-const SERVER_VERSION = '2026-12-15';
+const SERVER_VERSION = '2026-12-16';
 function getAppPw() { return PropertiesService.getScriptProperties().getProperty('APP_PASSWORD') || ''; }
 function checkAuth(p) {
   const pw = getAppPw();
@@ -304,9 +304,59 @@ function getCurriSheet(ss) {
   return ss.getSheetByName('과제DB') || ss.getSheetByName('커리큘럼') || ss.getSheetByName('진도표');
 }
 
+// ---- 새해 학년 자동 올리기 (1월에 한 번) ----
+// 불암초5 → 불암초6, 상계중1 → 상계중2, 용동초6 → 미정중1, 중계중3 → 미정고1, ○○고3 → 졸업
+function promoteGradeStr_(v) {
+  const s = (v || '').toString().trim();
+  const m = s.match(/^(.*?)(초|중|고)\s*(\d)\s*$/);
+  if (!m) return s;
+  const school = m[1], lv = m[2], g = Number(m[3]);
+  if (lv === '초') return g >= 6 ? '미정중1' : school + '초' + (g + 1);
+  if (lv === '중') return g >= 3 ? '미정고1' : school + '중' + (g + 1);
+  return g >= 3 ? '졸업' : school + '고' + (g + 1);
+}
+function autoPromoteGrades_(ss) {
+  const props = PropertiesService.getScriptProperties();
+  const year = Number(Utilities.formatDate(new Date(), getTZ(), 'yyyy'));
+  const last = Number(props.getProperty('gradeYear') || 0);
+  if (!last) { props.setProperty('gradeYear', String(year)); return null; }   // 처음엔 올해로 표시만
+  if (year <= last) return null;
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return null;
+  try {
+    if (Number(props.getProperty('gradeYear') || 0) >= year) return null;
+    const sheet = getStudentSheet(ss);
+    const changes = [];
+    if (sheet) {
+      const data = sheet.getDataRange().getValues();
+      const headers = data[0] || [];
+      const nameIdx = getHeaderIndex(headers, ['이름']);
+      const schoolIdx = getHeaderIndex(headers, ['학교학년']);
+      if (schoolIdx !== -1) {
+        const times = year - last;
+        for (let i = 1; i < data.length; i++) {
+          const before = (data[i][schoolIdx] || '').toString().trim();
+          if (!before) continue;
+          let after = before;
+          for (let t = 0; t < times; t++) after = promoteGradeStr_(after);
+          if (after !== before) {
+            sheet.getRange(i + 1, schoolIdx + 1).setValue(after);
+            changes.push({ name: (nameIdx !== -1 ? data[i][nameIdx] : data[i][0]).toString(), before: before, after: after });
+          }
+        }
+      }
+    }
+    props.setProperty('gradeYear', String(year));
+    const info = { year: year, at: Utilities.formatDate(new Date(), getTZ(), 'yyyy-MM-dd HH:mm'), changes: changes };
+    props.setProperty('gradePromoted', JSON.stringify(info));
+    return info;
+  } finally { lock.releaseLock(); }
+}
+
 function getAllData(allRecords) {
   const ss = getSS();
   autoPurgeRecords(); // 하루 한 번: 한 달 지난 수업기록 정리
+  try { autoPromoteGrades_(ss); } catch (err) {}
 
   // 1. 학생 목록
   let students = [];
@@ -394,7 +444,7 @@ function getAllData(allRecords) {
   }
 
   return { students: students, curriculum: curriculum, records: records, generalEvents: getGeneralEvents(ss), ttOverrides: getTtOverrides(ss), ttAdds: getTtAdds(ss),
-    settings: getSettings(ss), version: SERVER_VERSION, lastBackup: PropertiesService.getScriptProperties().getProperty('LAST_BACKUP') || '', recordsLimited: skippedOld > 0, recordsCutoff: cutoff,
+    settings: getSettings(ss), version: SERVER_VERSION, gradePromoted: (function(){ try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('gradePromoted') || 'null'); } catch (e) { return null; } })(), lastBackup: PropertiesService.getScriptProperties().getProperty('LAST_BACKUP') || '', recordsLimited: skippedOld > 0, recordsCutoff: cutoff,
     sheets: ss.getSheets().map(sh => sh.getName()) };
 }
 

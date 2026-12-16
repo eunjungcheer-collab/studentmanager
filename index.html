@@ -1201,6 +1201,15 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="gradeModal" style="display:none; z-index:72;">
+  <div class="modal-box" style="max-width:420px; max-height:85vh; overflow-y:auto;">
+    <b style="font-size:16px;">🎒 새해라서 학생 학년을 올렸어요</b>
+    <p class="hint" style="margin:6px 0 8px;">초6은 <b>미정중1</b>, 중3은 <b>미정고1</b>로 바꿔 뒀어요. 학교가 정해지면 학생 관리에서 고쳐 주세요.</p>
+    <div id="gradeList" style="font-size:14px; line-height:1.7;"></div>
+    <div style="text-align:right; margin-top:10px;"><button class="btn sm teal" id="gradeOk">확인</button></div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="attModal" style="display:none; z-index:70;">
   <div class="modal-box" style="max-width:340px;">
     <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -6214,7 +6223,18 @@ function renderNoticeSearch(){
 }
 document.getElementById('noticeSearchInput').addEventListener('input', renderNoticeSearch);
 document.getElementById('noticeSearchBox').addEventListener('toggle', ()=>{ if(document.getElementById('noticeSearchBox').open){ renderNoticeSearch(); document.getElementById('noticeSearchInput').focus(); } });
+// 새해 학년 올리기 결과 안내 (서버가 1월에 한 번 바꾸고, 기기마다 한 번 보여줌)
+function showGradePromoted(){
+  const g = DATA && DATA.gradePromoted;
+  if(!g || !g.year || !Array.isArray(g.changes) || !g.changes.length) return;
+  if(String(g.year) !== todayStr().slice(0,4)) return;
+  try{ if(localStorage.getItem('gradeSeen') === String(g.year)) return; }catch(e){}
+  document.getElementById('gradeList').innerHTML = g.changes.map(c=>`<div><b>${escapeHtml(c.name)}</b> ${escapeHtml(c.before)} → <b style="color:${/미정/.test(c.after) ? '#B4532A' : '#1f6b3a'};">${escapeHtml(c.after)}</b></div>`).join('');
+  document.getElementById('gradeModal').style.display = 'flex';
+  document.getElementById('gradeOk').onclick = ()=>{ try{ localStorage.setItem('gradeSeen', String(g.year)); }catch(e){} document.getElementById('gradeModal').style.display = 'none'; };
+}
 function afterDataLoaded(){
+  setTimeout(showGradePromoted, 800);
   renderRecordHome();
   setTimeout(async ()=>{ await migrateSheetCurriculum(); cleanBlankArchived(); }, 500);
   if(document.getElementById('view-manage').classList.contains('active')) renderProgressBoard();

@@ -490,7 +490,10 @@
   .td-ev.makeup{background:#DFEDE8; border:1px solid #8DB8AA;}
   .td-ev.other{background:#F6EBD8; border:1px solid #D8B97E;}
   .td-t{font-size:12.5px; font-weight:700; color:#33415C; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
-  .td-ev .today-name{padding:1px 8px; margin:2px 3px 0 0; font-size:14px; white-space:nowrap;}
+  .td-ev .today-name{padding:1px 6px; margin:2px 3px 0 0; font-size:14px; white-space:nowrap; flex-wrap:wrap; row-gap:2px; max-width:100%; box-sizing:border-box;}
+  .td-ev .today-name .att-mini{margin-left:2px;}
+  .att-pair{display:inline-flex; white-space:nowrap;}
+  .td-ev .today-name{padding:1px 4px;}
   .td-ev.test .today-name{font-size:13px; padding:0 6px; margin-top:1px; line-height:1.35;}
   .today-row{display:flex; gap:10px; align-items:flex-start; padding:7px 0; border-bottom:1px dashed var(--line);}
   .today-row:last-child{border-bottom:none;}
@@ -499,6 +502,11 @@
   .today-name{display:inline-flex; align-items:center; gap:3px; margin:2px 4px 2px 0; padding:3px 9px; border-radius:14px; border:1px solid #A9C3E6; background:#fff; font-size:13px; cursor:pointer;}
   .today-name.done{background:#E6F4EA; border-color:#8FCB9F;}
   .today-name.att{background:#F1F7FF; border-color:#7FA8DA;}
+  .att-mini{font-size:11.5px; line-height:1.3; padding:1px 6px; margin-left:3px; border-radius:9px; border:1px solid; cursor:pointer; font-weight:700; text-decoration:none;}
+  .att-mini.in{background:#E6F4EA; border-color:#8FCB9F; color:#1f6b3a;}
+  .att-mini.out{background:#FDECEA; border-color:#F0B8B0; color:#a33a2c;}
+  .att-mini.undo{background:#fff; border-color:#ccc; color:#666;}
+  .today-name.absent .att-mini{text-decoration:none;}
   .today-name.absent{background:#F6F6F6; border-color:#ddd; color:#999; text-decoration:line-through; cursor:pointer;}
   .att-btns{display:flex; flex-direction:column; gap:8px; margin-top:12px;}
   .att-btns button{font-size:16px; padding:13px 14px; border-radius:12px; border:1.5px solid var(--line,#dde3ec); background:#fff; cursor:pointer; font-weight:700; text-align:left;}
@@ -564,7 +572,7 @@
   <div class="block" id="todayBlock" style="display:none;">
     <div class="block-title"><span class="n c-cobalt">🕑</span>오늘 시간표 <span id="todayLabel" style="font-weight:400; font-size:12.5px; opacity:.75;"></span></div>
     <div id="todayList"></div>
-    <p class="hint" style="margin:6px 0 0;">이름을 누르면 아래에 그 학생 수업기록을 바로 씁니다. 초록색은 오늘 기록을 이미 저장한 학생입니다.</p>
+    <p class="hint" style="margin:6px 0 0;">이름 옆 <b>출석·결석</b>을 눌러 체크하고, 이름을 누르면 아래에 그 학생 수업기록을 씁니다. 초록색은 오늘 기록을 이미 저장한 학생입니다.</p>
   </div>
 
   <button class="btn ghost sm" id="clearAllBtn" style="margin-bottom:10px; color:var(--coral); border-color:var(--coral);">전체 지우고 새로 입력하기</button>
@@ -6220,7 +6228,10 @@ async function renderRecordHome(){
   ev.absent.forEach(a => { todayAbsentRec[a.name] = a.record; });
   const chip = n => {
     const done = !!findTodayRecord(n), ab = absentNames.has(n), att = !done && !ab && attendedToday().includes(n);
-    return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}" data-today-name="${escapeHtml(n)}">${done ? '✓ ' : att ? '🙋 ' : ''}${escapeHtml(n)}${ab ? ' (결석)' : ''}</span>`;
+    const en = escapeHtml(n);
+    const btns = ab ? `<button type="button" class="att-mini undo" data-att-undo="${en}">취소</button>`
+      : (done || att) ? '' : `<span class="att-pair"><button type="button" class="att-mini in" data-att-in="${en}">출석</button><button type="button" class="att-mini out" data-att-out="${en}">결석</button></span>`;
+    return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}"><span data-today-name="${en}">${done ? '✓ ' : att ? '🙋 ' : ''}${en}${ab ? ' (결석)' : ''}</span>${btns}</span>`;
   };
   if(!rows.length && !absentNames.size){
     list.innerHTML = '<p class="hint" style="margin:0;">오늘은 수업이 없습니다</p>';
@@ -6251,15 +6262,17 @@ async function renderRecordHome(){
           <div class="td-area">${lines}${split && R.length ? `<div class="td-split" style="left:${split}%;"></div>` : ''}${L.map(r=>blk(r, 0, split)).join('')}${R.map(r=>blk(r, split, 100 - split)).join('')}</div>
         </div>`;
     }
-    if(absentNames.size) html += `<div style="margin-top:8px; font-size:12.5px;"><b>결석</b> ${[...absentNames].map(n=>`<span class="today-name absent" data-today-name="${escapeHtml(n)}">${escapeHtml(n)}</span>`).join('')}</div>`;
+    if(absentNames.size) html += `<div style="margin-top:8px; font-size:12.5px;"><b>결석</b> ${[...absentNames].map(n=>`<span class="today-name absent"><span>${escapeHtml(n)}</span><button type="button" class="att-mini undo" data-att-undo="${escapeHtml(n)}">취소</button></span>`).join('')}</div>`;
     const allNames = new Set(); rows.forEach(r => r.names.forEach(n => { if(!absentNames.has(n)) allNames.add(n); }));
     const doneCnt = [...allNames].filter(n => findTodayRecord(n)).length;
     if(allNames.size) html += `<div style="font-size:12.5px; margin-top:6px; opacity:.8;">기록 저장 ${doneCnt} / ${allNames.size}명</div>`;
     list.innerHTML = html;
   }
-  list.querySelectorAll('[data-today-name]').forEach(el=>{
-    el.addEventListener('click', ()=> openAttendance(el.dataset.todayName));
-  });
+  // 이름을 누르면 수업기록 쓰기, 옆 버튼으로 출석·결석
+  list.querySelectorAll('[data-today-name]').forEach(el=> el.addEventListener('click', ()=> goRecordFor(el.dataset.todayName)));
+  list.querySelectorAll('[data-att-in]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); markAttended(b.dataset.attIn); toast(`${b.dataset.attIn} 출석`); renderRecordHome(); }));
+  list.querySelectorAll('[data-att-out]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); markAbsentToday(b.dataset.attOut, b); }));
+  list.querySelectorAll('[data-att-undo]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); undoAbsentToday(b.dataset.attUndo, b); }));
   block.style.display = '';
 }
 
@@ -6273,6 +6286,26 @@ function markAttended(name){ try{ const a = attendedToday(); if(!a.includes(name
 function goRecordFor(name){
   selectStudent(name);
   document.getElementById('studentChip').scrollIntoView({ behavior:'smooth', block:'center' });
+}
+async function markAbsentToday(name, btn){
+  if(!confirm(`${name} 오늘 결석으로 등록할까요?`)) return;
+  const t = todayTimeOf[name];
+  if(btn) btn.disabled = true;
+  try{
+    const res = await apiPost('addRecord', { studentName:name, absentDate: todayStr(), absentTime: t ? mmToHHMM(t.start) : '', absentEndTime: t ? mmToHHMM(t.end) : '', kind:'schedule' });
+    if(res.error){ toast(res.error); if(btn) btn.disabled = false; return; }
+    toast(`${name} 결석으로 등록했어요` + calNote(res) + ' · 보강은 시간표 탭에서 잡으면 돼요');
+    await loadData();
+  }catch(e){ toast('저장 실패: ' + e.message); if(btn) btn.disabled = false; }
+}
+async function undoAbsentToday(name, btn){
+  const rec = todayAbsentRec[name];
+  if(!rec){ toast('결석 기록을 찾지 못했어요'); return; }
+  if(!confirm(`${name} 결석을 취소할까요?`)) return;
+  if(btn) btn.disabled = true;
+  const ok = await updateRecordFieldsApi(rec, { absentDate:'', absentTime:'', absentEndTime:'' });
+  if(ok){ markAttended(name); toast(`${name} 결석을 취소하고 출석으로 바꿨어요`); await loadData(); }
+  else if(btn) btn.disabled = false;
 }
 function openAttendance(name){
   const t = todayTimeOf[name], absentRec = todayAbsentRec[name], done = !!findTodayRecord(name);

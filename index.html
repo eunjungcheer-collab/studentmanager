@@ -498,7 +498,11 @@
   .today-kind{font-size:11px; padding:1px 6px; border-radius:6px; margin-right:4px; background:#E8EEF8;}
   .today-name{display:inline-flex; align-items:center; gap:3px; margin:2px 4px 2px 0; padding:3px 9px; border-radius:14px; border:1px solid #A9C3E6; background:#fff; font-size:13px; cursor:pointer;}
   .today-name.done{background:#E6F4EA; border-color:#8FCB9F;}
-  .today-name.absent{background:#F6F6F6; border-color:#ddd; color:#999; text-decoration:line-through; cursor:default;}
+  .today-name.absent{background:#F6F6F6; border-color:#ddd; color:#999; text-decoration:line-through; cursor:pointer;}
+  .att-btns{display:flex; flex-direction:column; gap:8px; margin-top:12px;}
+  .att-btns button{font-size:16px; padding:13px 14px; border-radius:12px; border:1.5px solid var(--line,#dde3ec); background:#fff; cursor:pointer; font-weight:700; text-align:left;}
+  .att-btns .att-in{border-color:#8FCB9F; background:#E6F4EA; color:#1f6b3a;}
+  .att-btns .att-out{border-color:#F0B8B0; background:#FDECEA; color:#a33a2c;}
   .hw-check{display:flex; gap:6px; margin-top:6px;}
   .hw-check button{flex:1; padding:7px 0; border-radius:8px; border:1px solid var(--line); background:#fff; font-size:13px; cursor:pointer;}
   .hw-check button.on[data-hw="○"]{background:#E6F4EA; border-color:#5DAE73; font-weight:700;}
@@ -1185,6 +1189,17 @@
       <button class="btn sm" id="ttEdCancelClass" style="flex:1; color:var(--coral); border-color:var(--coral);">수업 빼기</button>
       <button class="btn sm" id="ttEdReset" style="flex:1;">원래대로</button>
     </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="attModal" style="display:none; z-index:70;">
+  <div class="modal-box" style="max-width:340px;">
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <b style="font-size:17px;" id="attName"></b>
+      <button class="btn sm" id="attClose">닫기</button>
+    </div>
+    <div class="hint" id="attInfo" style="margin:4px 0 0;"></div>
+    <div class="att-btns" id="attBtns"></div>
   </div>
 </div>
 
@@ -6197,6 +6212,11 @@ async function renderRecordHome(){
   // 하루 시간표 모양: 왼쪽 시간 눈금, 가운데 수업·보강, 오른쪽 문제풀이·테스트 (길이 = 수업 시간)
   const KIND = { class:'수업', test:'테스트', addtest:'테스트', makeup:'보강', makeuptest:'테스트 보강', other:'일정' };
   const list = document.getElementById('todayList');
+  // 학생별 오늘 수업 시간 (결석 등록할 때 결석 시간으로 씀)
+  const timeOf = {};
+  rows.forEach(r => r.names.forEach(n => { if(!timeOf[n] || (r.kind !== 'test' && timeOf[n].kind === 'test')) timeOf[n] = { start:r.start, end:r.end, kind:r.kind }; }));
+  todayTimeOf = timeOf; todayAbsentRec = {};
+  ev.absent.forEach(a => { todayAbsentRec[a.name] = a.record; });
   const chip = n => {
     const done = !!findTodayRecord(n), ab = absentNames.has(n);
     return `<span class="today-name${ab ? ' absent' : done ? ' done' : ''}" data-today-name="${escapeHtml(n)}">${done ? '✓ ' : ''}${escapeHtml(n)}${ab ? ' (결석)' : ''}</span>`;
@@ -6230,21 +6250,60 @@ async function renderRecordHome(){
           <div class="td-area">${lines}${split && R.length ? `<div class="td-split" style="left:${split}%;"></div>` : ''}${L.map(r=>blk(r, 0, split)).join('')}${R.map(r=>blk(r, split, 100 - split)).join('')}</div>
         </div>`;
     }
-    if(absentNames.size) html += `<div style="margin-top:8px; font-size:12.5px;"><b>결석</b> ${[...absentNames].map(n=>`<span class="today-name absent">${escapeHtml(n)}</span>`).join('')}</div>`;
+    if(absentNames.size) html += `<div style="margin-top:8px; font-size:12.5px;"><b>결석</b> ${[...absentNames].map(n=>`<span class="today-name absent" data-today-name="${escapeHtml(n)}">${escapeHtml(n)}</span>`).join('')}</div>`;
     const allNames = new Set(); rows.forEach(r => r.names.forEach(n => { if(!absentNames.has(n)) allNames.add(n); }));
     const doneCnt = [...allNames].filter(n => findTodayRecord(n)).length;
     if(allNames.size) html += `<div style="font-size:12.5px; margin-top:6px; opacity:.8;">기록 저장 ${doneCnt} / ${allNames.size}명</div>`;
     list.innerHTML = html;
   }
   list.querySelectorAll('[data-today-name]').forEach(el=>{
-    if(el.classList.contains('absent')) return;
-    el.addEventListener('click', ()=>{
-      selectStudent(el.dataset.todayName);
-      document.getElementById('studentChip').scrollIntoView({ behavior:'smooth', block:'center' });
-    });
+    el.addEventListener('click', ()=> openAttendance(el.dataset.todayName));
   });
   block.style.display = '';
 }
+
+// ---------------- 오늘 시간표: 학생 이름 누르면 출석 / 결석 ----------------
+var todayTimeOf = {}, todayAbsentRec = {};
+function mmToHHMM(m){ return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m % 60).padStart(2,'0'); }
+function openAttendance(name){
+  const t = todayTimeOf[name], absentRec = todayAbsentRec[name], done = !!findTodayRecord(name);
+  const hm = m => `${hr12(Math.floor(m/60))}${m % 60 ? ':' + String(m % 60).padStart(2,'0') : ''}`;
+  document.getElementById('attName').textContent = name;
+  document.getElementById('attInfo').textContent = (t ? `오늘 ${hm(t.start)}~${hm(t.end)}시` : '오늘') + (absentRec ? ' · 결석으로 등록됨' : done ? ' · 오늘 기록 저장함' : '');
+  const btns = document.getElementById('attBtns');
+  btns.innerHTML = absentRec
+    ? `<button class="att-in" id="attUndo">↩️ 결석 취소 (출석으로)</button><button id="attGo">📝 수업기록 쓰기</button>`
+    : `<button class="att-in" id="attIn">✅ 출석 · 수업기록 쓰기</button>${done ? '' : `<button class="att-out" id="attOut">❌ 결석</button>`}`;
+  const close = ()=>{ document.getElementById('attModal').style.display = 'none'; };
+  const goRecord = ()=>{
+    close();
+    selectStudent(name);
+    document.getElementById('studentChip').scrollIntoView({ behavior:'smooth', block:'center' });
+  };
+  const bIn = document.getElementById('attIn'), bGo = document.getElementById('attGo'), bOut = document.getElementById('attOut'), bUndo = document.getElementById('attUndo');
+  if(bIn) bIn.onclick = goRecord;
+  if(bGo) bGo.onclick = goRecord;
+  if(bOut) bOut.onclick = async ()=>{
+    bOut.disabled = true;
+    try{
+      const p = { studentName:name, absentDate: todayStr(), absentTime: t ? mmToHHMM(t.start) : '', absentEndTime: t ? mmToHHMM(t.end) : '', kind:'schedule' };
+      const res = await apiPost('addRecord', p);
+      if(res.error){ toast(res.error); bOut.disabled = false; return; }
+      close();
+      toast(`${name} 결석으로 등록했어요` + (typeof calNote === 'function' ? calNote(res) : '') + ' · 보강은 시간표 탭에서 잡으면 돼요');
+      await loadData();
+    }catch(e){ toast('저장 실패: ' + e.message); bOut.disabled = false; }
+  };
+  if(bUndo) bUndo.onclick = async ()=>{
+    bUndo.disabled = true;
+    const ok = await updateRecordFieldsApi(absentRec, { absentDate:'', absentTime:'', absentEndTime:'' });
+    if(ok){ close(); toast(`${name} 결석을 취소했어요`); await loadData(); }
+    else bUndo.disabled = false;
+  };
+  document.getElementById('attModal').style.display = 'flex';
+}
+document.getElementById('attClose').addEventListener('click', ()=>{ document.getElementById('attModal').style.display = 'none'; });
+document.getElementById('attModal').addEventListener('click', e=>{ if(e.target.id === 'attModal') e.target.style.display = 'none'; });
 
 // ---------------- ② 과제 확인 ----------------
 function lastHomeworkOf(name){

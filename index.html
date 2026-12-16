@@ -498,6 +498,7 @@
   .today-kind{font-size:11px; padding:1px 6px; border-radius:6px; margin-right:4px; background:#E8EEF8;}
   .today-name{display:inline-flex; align-items:center; gap:3px; margin:2px 4px 2px 0; padding:3px 9px; border-radius:14px; border:1px solid #A9C3E6; background:#fff; font-size:13px; cursor:pointer;}
   .today-name.done{background:#E6F4EA; border-color:#8FCB9F;}
+  .today-name.att{background:#F1F7FF; border-color:#7FA8DA;}
   .today-name.absent{background:#F6F6F6; border-color:#ddd; color:#999; text-decoration:line-through; cursor:pointer;}
   .att-btns{display:flex; flex-direction:column; gap:8px; margin-top:12px;}
   .att-btns button{font-size:16px; padding:13px 14px; border-radius:12px; border:1.5px solid var(--line,#dde3ec); background:#fff; cursor:pointer; font-weight:700; text-align:left;}
@@ -6218,8 +6219,8 @@ async function renderRecordHome(){
   todayTimeOf = timeOf; todayAbsentRec = {};
   ev.absent.forEach(a => { todayAbsentRec[a.name] = a.record; });
   const chip = n => {
-    const done = !!findTodayRecord(n), ab = absentNames.has(n);
-    return `<span class="today-name${ab ? ' absent' : done ? ' done' : ''}" data-today-name="${escapeHtml(n)}">${done ? '✓ ' : ''}${escapeHtml(n)}${ab ? ' (결석)' : ''}</span>`;
+    const done = !!findTodayRecord(n), ab = absentNames.has(n), att = !done && !ab && attendedToday().includes(n);
+    return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}" data-today-name="${escapeHtml(n)}">${done ? '✓ ' : att ? '🙋 ' : ''}${escapeHtml(n)}${ab ? ' (결석)' : ''}</span>`;
   };
   if(!rows.length && !absentNames.size){
     list.innerHTML = '<p class="hint" style="margin:0;">오늘은 수업이 없습니다</p>';
@@ -6265,8 +6266,18 @@ async function renderRecordHome(){
 // ---------------- 오늘 시간표: 학생 이름 누르면 출석 / 결석 ----------------
 var todayTimeOf = {}, todayAbsentRec = {};
 function mmToHHMM(m){ return String(Math.floor(m/60)).padStart(2,'0') + ':' + String(m % 60).padStart(2,'0'); }
+// 오늘 출석을 누른 학생 (이 기기에 기억, 날짜가 바뀌면 새로)
+function attKey(){ return 'attended|' + todayStr(); }
+function attendedToday(){ try{ return JSON.parse(localStorage.getItem(attKey()) || '[]'); }catch(e){ return []; } }
+function markAttended(name){ try{ const a = attendedToday(); if(!a.includes(name)){ a.push(name); localStorage.setItem(attKey(), JSON.stringify(a)); } }catch(e){} }
+function goRecordFor(name){
+  selectStudent(name);
+  document.getElementById('studentChip').scrollIntoView({ behavior:'smooth', block:'center' });
+}
 function openAttendance(name){
   const t = todayTimeOf[name], absentRec = todayAbsentRec[name], done = !!findTodayRecord(name);
+  // 이미 출석을 눌렀거나 오늘 기록을 저장한 학생은 버튼 없이 바로 수업기록으로
+  if(!absentRec && (done || attendedToday().includes(name))){ goRecordFor(name); return; }
   const hm = m => `${hr12(Math.floor(m/60))}${m % 60 ? ':' + String(m % 60).padStart(2,'0') : ''}`;
   document.getElementById('attName').textContent = name;
   document.getElementById('attInfo').textContent = (t ? `오늘 ${hm(t.start)}~${hm(t.end)}시` : '오늘') + (absentRec ? ' · 결석으로 등록됨' : done ? ' · 오늘 기록 저장함' : '');
@@ -6275,11 +6286,7 @@ function openAttendance(name){
     ? `<button class="att-in" id="attUndo">↩️ 결석 취소 (출석으로)</button><button id="attGo">📝 수업기록 쓰기</button>`
     : `<button class="att-in" id="attIn">✅ 출석 · 수업기록 쓰기</button>${done ? '' : `<button class="att-out" id="attOut">❌ 결석</button>`}`;
   const close = ()=>{ document.getElementById('attModal').style.display = 'none'; };
-  const goRecord = ()=>{
-    close();
-    selectStudent(name);
-    document.getElementById('studentChip').scrollIntoView({ behavior:'smooth', block:'center' });
-  };
+  const goRecord = ()=>{ close(); markAttended(name); goRecordFor(name); if(typeof renderRecordHome === 'function') renderRecordHome(); };
   const bIn = document.getElementById('attIn'), bGo = document.getElementById('attGo'), bOut = document.getElementById('attOut'), bUndo = document.getElementById('attUndo');
   if(bIn) bIn.onclick = goRecord;
   if(bGo) bGo.onclick = goRecord;
@@ -6297,7 +6304,7 @@ function openAttendance(name){
   if(bUndo) bUndo.onclick = async ()=>{
     bUndo.disabled = true;
     const ok = await updateRecordFieldsApi(absentRec, { absentDate:'', absentTime:'', absentEndTime:'' });
-    if(ok){ close(); toast(`${name} 결석을 취소했어요`); await loadData(); }
+    if(ok){ close(); markAttended(name); toast(`${name} 결석을 취소했어요`); await loadData(); }
     else bUndo.disabled = false;
   };
   document.getElementById('attModal').style.display = 'flex';

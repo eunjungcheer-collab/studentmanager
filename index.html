@@ -3157,7 +3157,7 @@ function applyMergedLessons(){
   const nts = [];
   ls.forEach(l=>{ const t = (l.commonNotice||'').trim(); if(t && !nts.includes(t)) nts.push(t); });
   document.getElementById('commonNoticeText').value = nts.length <= 1 ? (nts[0] || '')
-    : (hwMergeMode() === 'join' ? nts.join(' ') : mergeNotices(nts));
+    : mergeNotices(nts);   // 알림장은 항상 한 편의 글로
   if(hwCheck && typeof applyHwSentence === 'function') applyHwSentence();
 }
 function renderLessonChip(){
@@ -3166,7 +3166,7 @@ function renderLessonChip(){
   const ls = allLessons();
   lessonChip.innerHTML = ls.map((l,i)=>`<div class="selected-chip" style="margin:0 6px 6px 0;">${escapeHtml(l.lesson)}${i===0?badge:''} <button data-i="${i}" class="clearLessonOne">✕</button></div>`).join('')
     + (ls.length > 1 ? '<div class="hint" style="margin:2px 0 6px;">진도 ' + ls.length + '개의 숙제와 공통알림장을 합쳤어요. 진도를 더 누르면 계속 추가돼요.</div>'
-        + '<div class="toggle-pair" style="max-width:360px;"><button type="button" class="pass' + (hwMergeMode()==='merge'?' on':'') + '" id="hwModeMerge">숙제·알림장 합치기</button><button type="button" class="pass' + (hwMergeMode()==='join'?' on':'') + '" id="hwModeJoin">그냥 이어 쓰기</button></div>'
+        + '<div class="toggle-pair" style="max-width:360px;"><button type="button" class="pass' + (hwMergeMode()==='merge'?' on':'') + '" id="hwModeMerge">숙제 쪽수 합치기</button><button type="button" class="pass' + (hwMergeMode()==='join'?' on':'') + '" id="hwModeJoin">숙제 그냥 이어 쓰기</button></div>'
                      :                      '<div class="hint" style="margin:2px 0 0;">오늘 진도를 더 나갔으면 아래 진도 검색에서 진도를 더 누르세요. 과제가 합쳐져요.</div>');
   [['hwModeMerge','merge'],['hwModeJoin','join']].forEach(([id,m])=>{
     const b = document.getElementById(id);
@@ -6245,7 +6245,7 @@ function nsComposePicked(){
   const ls = allLessons();
   const texts = ls.map(l => (nsPicks[l.lesson] || l.commonNotice || '').trim()).filter(Boolean);
   const uniq = texts.filter((t,i)=> texts.indexOf(t) === i);
-  return uniq.length > 1 ? (hwMergeMode() === 'join' ? uniq.join(' ') : mergeNotices(uniq)) : (uniq[0] || '');
+  return uniq.length > 1 ? mergeNotices(uniq) : (uniq[0] || '');
 }
 function renderNoticeSearch(){
   renderNsChips();
@@ -6263,7 +6263,7 @@ function renderNoticeSearch(){
       <div style="font-size:13.5px; white-space:pre-wrap; line-height:1.5;">${hl(x.text)}</div>
       <div style="display:flex; gap:6px; margin-top:6px;">
         <button class="btn sm teal" data-ns-put="${i}">${allLessons().length > 1 ? '이 진도 알림장으로' : '넣기'}</button>
-        <button class="btn sm" data-ns-add="${i}">뒤에 덧붙이기</button>
+        <button class="btn sm" data-ns-add="${i}">지금 알림장과 합치기</button>
         <button class="btn sm" data-ns-copy="${i}">복사</button>
       </div></div>`).join('');
   const ta = document.getElementById('commonNoticeText');
@@ -6285,7 +6285,8 @@ function renderNoticeSearch(){
     }
     ta.value = t; after();
   }));
-  box.querySelectorAll('[data-ns-add]').forEach(b=>b.addEventListener('click', ()=>{ const t = hits[+b.dataset.nsAdd].text; ta.value = ta.value.trim() ? ta.value.trim() + '\n' + t : t; after(); }));
+  // 덧붙이기도 그냥 이어 붙이지 않고 지금 알림장과 한 편의 글로 합침
+  box.querySelectorAll('[data-ns-add]').forEach(b=>b.addEventListener('click', ()=>{ const t = hits[+b.dataset.nsAdd].text; ta.value = ta.value.trim() ? mergeNotices([ta.value.trim(), t]) : t; after(); }));
   box.querySelectorAll('[data-ns-copy]').forEach(b=>b.addEventListener('click', ()=>copyText(hits[+b.dataset.nsCopy].text)));
 }
 document.getElementById('noticeSearchInput').addEventListener('input', renderNoticeSearch);

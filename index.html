@@ -6324,6 +6324,24 @@ function namesIn(text){
   nameMatchCache.list.forEach(n=>{ if(t.includes(n)){ out.push({ name:n, pos:t.indexOf(n) }); t = t.split(n).join('\u0000'.repeat(n.length)); } });
   return out.sort((a,b)=> a.pos - b.pos).map(x => x.name);
 }
+// 시간표 칸 글자에서 학생 이름 찾기: 학생DB 이름 + 학생DB에 없어도 사람 이름처럼 보이는 것(성+이름 2~4글자)
+var KR_SURNAMES = '김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구민진나지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예봉경사부';
+var NOT_NAME_RE = /(반|풀이|기출|수업|테스트|보강|특강|면접|과학|수학|영어|국어|시험|학년|과고|영재|대비|클래스|그룹|교재|진도|직보|휴강|일정|예정|정규|선행|복습|자습|상담|오전|오후)/;
+function namesInLabel(text){
+  const t = String(text || '');
+  const db = namesIn(t);
+  let rest = t;
+  db.forEach(n => { rest = rest.split(n).join(' '); });
+  const extra = [];
+  rest.split(/[\s,()\/·\[\]{}<>:;~\-–+&]+/).forEach(w=>{
+    if(/^[가-힣]{2,4}$/.test(w) && KR_SURNAMES.includes(w[0]) && !NOT_NAME_RE.test(w) && !/[초중고]$/.test(w) && !db.includes(w) && !extra.includes(w)) extra.push(w);
+  });
+  extra.forEach(n => { rest = rest.split(n).join(' '); });
+  rest = rest.replace(/\(\s*[,\s]*\)/g,' ').replace(/[,\s]+\)/g,')').replace(/\(\s*\)/g,'').replace(/\s*,\s*(,\s*)+/g,', ').replace(/^[\s,·/]+|[\s,·/(]+$/g,'').replace(/\s+/g,' ').trim();
+  // 이름이 적힌 순서대로
+  const all = db.concat(extra).sort((a,b)=> t.indexOf(a) - t.indexOf(b));
+  return { names: all, rest };
+}
 function recDate(r){ return String(r['작성일시'] || '').slice(0,10); }
 function daysAgo(k){ return Math.round((new Date(todayStr() + 'T00:00:00') - new Date(k + 'T00:00:00')) / 864e5); }
 
@@ -6425,13 +6443,16 @@ async function renderRecordHome(){
   // 같은 시간대(시작~끝)끼리 묶기
   const rows = [];
   items.forEach(it=>{
-    const names = it.kind === 'other' ? [] : namesIn(it.label);
+    // 학생DB에 있는 이름 + 반 수업 칸에 적힌 이름(예: "과고 기출풀이반 (김지효, 김철수)")
+    const extra = it.kind === 'other' ? { names:[], rest:it.label } : namesInLabel(it.label);
+    const names = it.kind === 'other' ? [] : extra.names;
     // 테스트(시간표 TEST·추가 테스트·테스트 보강)는 같은 시간끼리 한 칸으로
     const kind = (it.kind === 'addtest' || it.kind === 'makeuptest') ? 'test' : it.kind;
     let row = rows.find(r => r.start === it.start && r.end === it.end && r.kind === kind);
     if(!row){ row = { start:it.start, end:it.end, kind, names:[], labels:[] }; rows.push(row); }
     names.forEach(n => { if(!row.names.includes(n)) row.names.push(n); });
     if(!names.length) row.labels.push(it.label);
+    else if(extra.rest && (names.length >= 2 || NOT_NAME_RE.test(extra.rest)) && !row.labels.includes(extra.rest)) row.labels.push(extra.rest);   // 반 이름은 위에 작게
   });
   // 하루 시간표 모양: 왼쪽 시간 눈금, 가운데 수업·보강, 오른쪽 문제풀이·테스트 (길이 = 수업 시간)
   const KIND = { class:'수업', test:'테스트', addtest:'테스트', makeup:'보강', makeuptest:'테스트 보강', other:'일정' };
@@ -6467,7 +6488,8 @@ async function renderRecordHome(){
       const pos = (r, x0, w) => { const lw = w / r._lanes; return `top:${(r.start - h0*60)*PX + 1}px; height:${(r.end - r.start)*PX - 3}px; left:calc(${x0 + lw*r._lane}% + 2px); width:calc(${lw}% - 4px);`; };
       const blk = (r, x0, w) => `<div class="td-ev ${r.kind}" style="${pos(r, x0, w)}">
           <div class="td-t">${hm(r.start)}~${hm(r.end)}시${r.kind === 'test' ? '' : ' · ' + (KIND[r.kind] || '')}</div>
-          <div>${r.names.map(n => chip(n, r)).join('')}${r.labels.map(l=>`<span style="font-size:12px; opacity:.8;">${escapeHtml(l)}</span>`).join(' ')}</div></div>`;
+          ${r.names.length && r.labels.length ? `<div style="font-size:12px; opacity:.8;">${r.labels.map(escapeHtml).join(' · ')}</div>` : ''}
+          <div>${r.names.map(n => chip(n, r)).join('')}${r.names.length ? '' : r.labels.map(l=>`<span style="font-size:12px; opacity:.8;">${escapeHtml(l)}</span>`).join(' ')}</div></div>`;
       let lines = '', marks = '';
       for(let h = h0; h <= h1; h++){
         lines += `<div class="td-line" style="top:${(h - h0)*60*PX}px;"></div>`;
@@ -6501,6 +6523,7 @@ function attKey(){ return 'attended|' + todayStr(); }
 function attendedToday(){ try{ return JSON.parse(localStorage.getItem(attKey()) || '[]'); }catch(e){ return []; } }
 function markAttended(name){ try{ const a = attendedToday(); if(!a.includes(name)){ a.push(name); localStorage.setItem(attKey(), JSON.stringify(a)); } }catch(e){} }
 function goRecordFor(name){
+  if(!(DATA.students || []).some(x => x.이름 === name)){ toast(`${name} 학생은 학생 관리에 아직 없어요. 등록하면 수업기록도 쓸 수 있어요 (출석·결석은 지금도 돼요)`); return; }
   selectStudent(name);
   document.getElementById('studentChip').scrollIntoView({ behavior:'smooth', block:'center' });
 }

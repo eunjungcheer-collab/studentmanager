@@ -6452,7 +6452,11 @@ async function renderRecordHome(){
     if(!row){ row = { start:it.start, end:it.end, kind, names:[], labels:[] }; rows.push(row); }
     names.forEach(n => { if(!row.names.includes(n)) row.names.push(n); });
     if(!names.length) row.labels.push(it.label);
-    else if(extra.rest && (names.length >= 2 || NOT_NAME_RE.test(extra.rest)) && !row.labels.includes(extra.rest)) row.labels.push(extra.rest);   // 반 이름은 위에 작게
+    else {
+      // 반 이름은 위에 작게 ("테스트 -", "보강 -"처럼 종류만 적힌 건 안 보여줌)
+      const core = String(extra.rest || '').replace(/테스트|TEST|보강|수업|[-·\s()/,]/gi, '');
+      if(core && (names.length >= 2 || NOT_NAME_RE.test(extra.rest)) && !row.labels.includes(extra.rest)) row.labels.push(extra.rest);
+    }
   });
   // 하루 시간표 모양: 왼쪽 시간 눈금, 가운데 수업·보강, 오른쪽 문제풀이·테스트 (길이 = 수업 시간)
   const KIND = { class:'수업', test:'테스트', addtest:'테스트', makeup:'보강', makeuptest:'테스트 보강', other:'일정' };
@@ -6468,6 +6472,7 @@ async function renderRecordHome(){
     const en = escapeHtml(n);
     const t0 = timeOf[n], first = !r || !t0 || (r.start === t0.start && r.kind === t0.kind);
     const btns = ab ? ''
+      : (att && first) ? `<button type="button" class="att-mini undo" data-att-unmark="${en}" title="출석 취소">출석 취소</button>`
       : (done || att || !first) ? '' : `<span class="att-pair"><button type="button" class="att-mini in" data-att-in="${en}">출석</button><button type="button" class="att-mini out" data-att-out="${en}">결석</button></span>`;
     return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}"><span data-today-name="${en}">${done ? '✓ ' : att ? '🙋 ' : ''}${en}${ab ? ' (결석)' : ''}</span>${btns}</span>`;
   };
@@ -6479,11 +6484,22 @@ async function renderRecordHome(){
       const isT = r => r.kind === 'test' || r.kind === 'addtest' || r.kind === 'makeuptest';
       const L = layoutLanes(rows.filter(r => !isT(r))), R = layoutLanes(rows.filter(isT));
       const h0 = Math.floor(Math.min(...rows.map(r=>r.start)) / 60), h1 = Math.ceil(Math.max(...rows.map(r=>r.end)) / 60);
-      const PX = 78 / 60; // 1시간 78px
+      let PX = 78 / 60; // 1시간 78px (이름·버튼이 안 잘리게 필요하면 늘림)
       // 나란히 놓인 칸 수에 맞춰 수업·테스트 폭 나누기 (수업 칸을 조금 더 넓게)
       const lanes = a => a.length ? Math.max(...a.map(r=>r._lanes)) : 0;
       const lw = lanes(L) * 1.3, rw = lanes(R);
       const split = (L.length && R.length) ? Math.min(70, Math.max(40, 100 * lw / (lw + rw))) : (L.length ? 100 : 0);
+      {
+        const areaW = Math.max(200, (list.clientWidth || 360) - 44);
+        const need = (r, w) => {
+          const laneW = areaW * (w / 100) / (r._lanes || 1);
+          const per = laneW < 150 ? 50 : 28;               // 좁은 칸은 이름 아래로 버튼이 내려가서 더 높게
+          return 20 + (r.names.length && r.labels.length ? 16 : 0) + (r.names.length ? r.names.length * per : 18) + 6;
+        };
+        L.forEach(r => { PX = Math.max(PX, need(r, split) / (r.end - r.start)); });
+        R.forEach(r => { PX = Math.max(PX, need(r, 100 - split) / (r.end - r.start)); });
+        PX = Math.min(PX, 200 / 60);
+      }
       const hm = m => `${hr12(Math.floor(m/60))}${m % 60 ? ':' + String(m % 60).padStart(2,'0') : ''}`;
       const pos = (r, x0, w) => { const lw = w / r._lanes; return `top:${(r.start - h0*60)*PX + 1}px; height:${(r.end - r.start)*PX - 3}px; left:calc(${x0 + lw*r._lane}% + 2px); width:calc(${lw}% - 4px);`; };
       const blk = (r, x0, w) => `<div class="td-ev ${r.kind}" style="${pos(r, x0, w)}">
@@ -6501,7 +6517,7 @@ async function renderRecordHome(){
           <div class="td-area">${lines}${split && R.length ? `<div class="td-split" style="left:${split}%;"></div>` : ''}${L.map(r=>blk(r, 0, split)).join('')}${R.map(r=>blk(r, split, 100 - split)).join('')}</div>
         </div>`;
     }
-    if(absentNames.size) html += `<div style="margin-top:8px; font-size:12.5px;"><b>결석</b> ${[...absentNames].map(n=>`<span class="today-name absent"><span>${escapeHtml(n)}</span><button type="button" class="att-mini undo" data-att-undo="${escapeHtml(n)}">취소</button></span>`).join('')}</div>`;
+    if(absentNames.size) html += `<div style="margin-top:8px; font-size:12.5px;"><b>결석</b> ${[...absentNames].map(n=>`<span class="today-name absent"><span>${escapeHtml(n)}</span><button type="button" class="att-mini undo" data-att-undo="${escapeHtml(n)}">결석 취소</button></span>`).join('')}</div>`;
     const allNames = new Set(); rows.forEach(r => r.names.forEach(n => { if(!absentNames.has(n)) allNames.add(n); }));
     const doneCnt = [...allNames].filter(n => findTodayRecord(n)).length;
     if(allNames.size) html += `<div style="font-size:12.5px; margin-top:6px; opacity:.8;">기록 저장 ${doneCnt} / ${allNames.size}명</div>`;
@@ -6511,6 +6527,7 @@ async function renderRecordHome(){
   list.querySelectorAll('[data-today-name]').forEach(el=> el.addEventListener('click', ()=> goRecordFor(el.dataset.todayName)));
   list.querySelectorAll('[data-att-in]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); markAttended(b.dataset.attIn); toast(`${b.dataset.attIn} 출석`); renderRecordHome(); }));
   list.querySelectorAll('[data-att-out]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); markAbsentToday(b.dataset.attOut, b); }));
+  list.querySelectorAll('[data-att-unmark]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); unmarkAttended(b.dataset.attUnmark); toast(`${b.dataset.attUnmark} 출석을 취소했어요`); renderRecordHome(); }));
   list.querySelectorAll('[data-att-undo]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); undoAbsentToday(b.dataset.attUndo, b); }));
   block.style.display = '';
 }
@@ -6521,6 +6538,7 @@ function mmToHHMM(m){ return String(Math.floor(m/60)).padStart(2,'0') + ':' + St
 // 오늘 출석을 누른 학생 (이 기기에 기억, 날짜가 바뀌면 새로)
 function attKey(){ return 'attended|' + todayStr(); }
 function attendedToday(){ try{ return JSON.parse(localStorage.getItem(attKey()) || '[]'); }catch(e){ return []; } }
+function unmarkAttended(name){ try{ localStorage.setItem(attKey(), JSON.stringify(attendedToday().filter(n => n !== name))); }catch(e){} }
 function markAttended(name){ try{ const a = attendedToday(); if(!a.includes(name)){ a.push(name); localStorage.setItem(attKey(), JSON.stringify(a)); } }catch(e){} }
 function goRecordFor(name){
   if(!(DATA.students || []).some(x => x.이름 === name)){ toast(`${name} 학생은 학생 관리에 아직 없어요. 등록하면 수업기록도 쓸 수 있어요 (출석·결석은 지금도 돼요)`); return; }

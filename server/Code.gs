@@ -119,6 +119,9 @@ function doPost(e) {
       case 'waiveAbsence':
         result = waiveAbsence(p);
         break;
+      case 'setAttendance':
+        result = setAttendance(e.parameter);
+        break;
       case 'addStudent':
         result = addStudent(e.parameter);
         break;
@@ -197,7 +200,7 @@ function doPost(e) {
 }
 
 // ================= 버전 · 비밀번호 · 설정 =================
-const SERVER_VERSION = '2026-12-16';
+const SERVER_VERSION = '2026-12-20';
 function getAppPw() { return PropertiesService.getScriptProperties().getProperty('APP_PASSWORD') || ''; }
 function checkAuth(p) {
   const pw = getAppPw();
@@ -302,6 +305,38 @@ function getStudentSheet(ss) {
 
 function getCurriSheet(ss) {
   return ss.getSheetByName('과제DB') || ss.getSheetByName('커리큘럼') || ss.getSheetByName('진도표');
+}
+
+// ---- 출결: 「출결」 시트 [날짜, 학생, 상태(출석/결석), 작성일시] — 수업기록처럼 정리되지 않고 계속 쌓임 ----
+function getAttSheet_(ss) {
+  let sh = ss.getSheetByName('출결');
+  if (!sh) { sh = ss.insertSheet('출결'); sh.getRange(1, 1, 1, 4).setValues([['날짜', '학생', '상태', '작성일시']]); }
+  return sh;
+}
+function setAttendance(p) {
+  const date = (p.date || '').toString().trim(), name = (p.name || '').toString().trim(), status = (p.status || '').toString().trim();
+  if (!date || !name) return { error: '날짜와 학생 이름이 필요합니다' };
+  const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try {
+    const sh = getAttSheet_(getSS());
+    const data = sh.getDataRange().getValues();
+    for (let i = data.length - 1; i >= 1; i--) {
+      if (toDateStr(data[i][0]) === date && String(data[i][1]).trim() === name) sh.deleteRow(i + 1);
+    }
+    if (status === '출석' || status === '결석') {
+      sh.appendRow([date, name, status, Utilities.formatDate(new Date(), getTZ(), 'yyyy-MM-dd HH:mm:ss')]);
+      sh.getRange(sh.getLastRow(), 1).setNumberFormat('@').setValue(date);
+    }
+    return { result: 'success' };
+  } finally { lock.releaseLock(); }
+}
+function getAttendance_(ss, sinceDays) {
+  const sh = ss.getSheetByName('출결');
+  if (!sh || sh.getLastRow() < 2) return [];
+  const since = formatDate(new Date(Date.now() - sinceDays * 86400000));
+  return sh.getDataRange().getValues().slice(1)
+    .map(r => ({ date: toDateStr(r[0]), name: String(r[1] || '').trim(), status: String(r[2] || '').trim() }))
+    .filter(x => x.date && x.name && x.date >= since);
 }
 
 // ---- 새해 학년 자동 올리기 (1월에 한 번) ----
@@ -444,7 +479,7 @@ function getAllData(allRecords) {
   }
 
   return { students: students, curriculum: curriculum, records: records, generalEvents: getGeneralEvents(ss), ttOverrides: getTtOverrides(ss), ttAdds: getTtAdds(ss),
-    settings: getSettings(ss), version: SERVER_VERSION, gradePromoted: (function(){ try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('gradePromoted') || 'null'); } catch (e) { return null; } })(), lastBackup: PropertiesService.getScriptProperties().getProperty('LAST_BACKUP') || '', recordsLimited: skippedOld > 0, recordsCutoff: cutoff,
+    settings: getSettings(ss), version: SERVER_VERSION, attendance: getAttendance_(ss, 400), gradePromoted: (function(){ try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('gradePromoted') || 'null'); } catch (e) { return null; } })(), lastBackup: PropertiesService.getScriptProperties().getProperty('LAST_BACKUP') || '', recordsLimited: skippedOld > 0, recordsCutoff: cutoff,
     sheets: ss.getSheets().map(sh => sh.getName()) };
 }
 
@@ -1450,7 +1485,7 @@ function purgeOldRecords(keepDays, absenceKeepDays) {
     if (!sh || sh.getLastRow() < 2) return { result: 'success', removed: 0, kept: 0 };
     const data = sh.getDataRange().getValues();
     const headers = data[0];
-    const iW = getHeaderIndex(headers, ['작성일시']), iA = getHeaderIndex(headers, ['결석일자']), iM = getHeaderIndex(headers, ['보강일자']);
+    const iW = getHeaderIndex(headers, ['작성일시']), iA = getHeaderIndex(headers, ['결석일자']), iM = getHeaderIndex(headers, ['보강일자']), iQ = getHeaderIndex(headers, ['객관식점수']);
     if (iW === -1) return { error: '수업기록 시트에서 작성일시 열을 찾지 못했습니다' };
     const dayKey = n => formatDate(new Date(Date.now() - n * 86400000));
     const cut = dayKey(keepDays), absCut = dayKey(absenceKeepDays);
@@ -1460,7 +1495,10 @@ function purgeOldRecords(keepDays, absenceKeepDays) {
       if (r.every(v => v === '' || v === null)) continue;
       const w = toDateStr(r[iW]);
       const a = [iA !== -1 ? toDateStr(r[iA]) : '', iM !== -1 ? toDateStr(r[iM]) : ''].filter(Boolean).sort().pop() || '';
-      const stay = !w || w >= cut || (a && a >= absCut);
+      // 아직 통과 못 한 재시험 기록은 날짜가 지나도 남김
+      const q = iQ !== -1 ? String(r[iQ] || '') : '';
+      const retestPending = /재시험/.test(q) && !/통과/.test(q);
+      const stay = !w || w >= cut || (a && a >= absCut) || retestPending;
       (stay ? keep : removed).push(r);
     }
     if (!removed.length) return { result: 'success', removed: 0, kept: keep.length };

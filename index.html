@@ -996,6 +996,16 @@
 <!-- ============ 설정 ============ -->
 <section class="view" id="view-settings">
   <div class="block">
+    <div class="block-title"><span class="n c-coral">🏫</span>학원 휴일</div>
+    <p class="hint" style="margin:0 0 6px;">지정한 날은 시간표의 모든 수업이 휴강으로 빠지고, 달력·오늘 시간표·학생 출결에 "학원 휴일"로 표시돼요. 하루만 할 땐 달력에서 날짜를 눌러도 돼요.</p>
+    <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+      <input type="date" id="ahFrom" style="width:auto; margin:0;"> ~ <input type="date" id="ahTo" style="width:auto; margin:0;">
+      <input type="text" id="ahName" placeholder="이름 (예: 겨울방학)" style="width:150px; margin:0;">
+      <button type="button" class="btn primary sm" id="ahAdd">휴일 지정</button>
+    </div>
+    <div id="ahList" style="margin-top:8px;"></div>
+  </div>
+  <div class="block">
     <div class="block-title"><span class="n c-violet">🗓️</span>공유 시간표 연결</div>
     <label>시간표 구글 시트 링크</label>
     <input type="text" id="timetableUrl" placeholder="https://docs.google.com/spreadsheets/d/.../edit">
@@ -1238,6 +1248,7 @@
       <b id="dayDetailTitle" style="font-size:15px;"></b>
       <button class="btn sm" id="dayDetailClose">닫기</button>
     </div>
+    <div id="dayHolidayBox" style="margin-bottom:10px;"></div>
     <div id="daySchedule" style="margin-bottom:12px;"></div>
     <div id="dayDetailList" style="margin-bottom:14px;"></div>
 
@@ -2334,7 +2345,13 @@ function ovFor(c, dateKey){
   }
   return null;
 }
-function getDaySchedule(dateKey){
+// 학원 휴일엔 정규·추가 수업을 모두 휴강으로 뺌 (보강·일정은 그대로)
+function getDaySchedule(dateKey, ignoreHoliday){
+  const items = getDayScheduleRaw(dateKey);
+  if(ignoreHoliday || !acadHolidayName(dateKey)) return items;
+  return items.filter(it => !((it.kind === 'class' || it.kind === 'test' || it.kind === 'addtest') && (it.ttKey || it.addId || it.ttClass)));
+}
+function getDayScheduleRaw(dateKey){
   const items = [];
   const dow = new Date(dateKey + 'T00:00:00').getDay();
   const ovInfo = overridesByClass();
@@ -2647,6 +2664,7 @@ function activateTab(view){
   if(view === 'timetable') loadTimetable();
   if(view === 'record' && typeof renderRecordHome === 'function') renderRecordHome();
   if(view === 'manage' && typeof renderProgressBoard === 'function') renderProgressBoard();
+  if(view === 'settings' && typeof renderAcademyHolidayList === 'function') renderAcademyHolidayList();
 }
 document.querySelectorAll('.tab-btn').forEach(btn=>{
   btn.addEventListener('click', ()=>activateTab(btn.dataset.view));
@@ -3954,7 +3972,68 @@ const SPECIFIC_HOLIDAYS = {
   '2026-09-24':'추석연휴', '2026-09-25':'추석', '2026-09-26':'추석연휴',
   '2026-10-05':'대체공휴일(개천절)'
 };
+// 학원 휴일 (설정 시트 academyHolidays = {"2026-12-31":"학원 휴일", ...}) — 이 날은 모든 원생 휴강
+function academyHolidays(){
+  let o = {};
+  try{ o = JSON.parse((DATA && DATA.settings && DATA.settings.academyHolidays) || '{}') || {}; }catch(e){ o = {}; }
+  try{ const loc = JSON.parse(localStorage.getItem('academyHolidaysLocal') || 'null'); if(loc && !(DATA && DATA.settings && DATA.settings.academyHolidays)) o = loc; }catch(e){}
+  return o;
+}
+function acadHolidayName(key){ const o = academyHolidays(); return Object.prototype.hasOwnProperty.call(o, key) ? (o[key] || '학원 휴일') : ''; }
+async function saveAcademyHolidays(o){
+  const json = JSON.stringify(o);
+  DATA.settings = DATA.settings || {}; DATA.settings.academyHolidays = json;
+  try{ localStorage.setItem('academyHolidaysLocal', json); }catch(e){}
+  try{
+    const res = await apiPost('saveSettings', { settings: JSON.stringify({ academyHolidays: json }) });
+    if(res && res.error){ toast(res.error); return false; }
+  }catch(e){ toast('저장 실패: ' + e.message); return false; }
+  return true;
+}
+async function toggleAcademyHoliday(key, on, label){
+  const o = academyHolidays();
+  if(on) o[key] = label || '학원 휴일'; else delete o[key];
+  if(!(await saveAcademyHolidays(o))) return;
+  toast(on ? `${key} 학원 휴일로 지정했어요 (모든 원생 휴강)` : `${key} 학원 휴일을 풀었어요`);
+  refreshAfterHolidayChange();
+}
+function refreshAfterHolidayChange(){
+  try{ renderAcademyHolidayList(); }catch(e){}
+  try{ if(document.getElementById('dayDetailModal').style.display !== 'none' && dayDetailDate) openDayDetail(dayDetailDate); }catch(e){}
+  try{ renderCalendar(); }catch(e){}
+  try{ renderWeekView(); }catch(e){}
+  try{ renderRecordHome(); }catch(e){}
+  try{ if(window.__mdName && document.getElementById('manageDetail').style.display !== 'none') renderStudentHistory(window.__mdName, true); }catch(e){}
+}
+function renderAcademyHolidayList(){
+  const box = document.getElementById('ahList');
+  if(!box) return;
+  const o = academyHolidays(), keys = Object.keys(o).sort();
+  const W = ['일','월','화','수','목','금','토'];
+  const recent = keys.filter(k => k >= todayStr().slice(0,7) + '-01' || keys.length <= 30);
+  box.innerHTML = recent.length ? recent.map(k => { const d = new Date(k + 'T00:00:00'); return `<div style="display:flex; align-items:center; gap:8px; padding:4px 0; border-top:1px solid var(--line,#e6eaf0);"><b>${d.getMonth()+1}/${d.getDate()}(${W[d.getDay()]})</b><span>${escapeHtml(o[k] || '학원 휴일')}</span><button type="button" class="btn ghost sm" data-ah-del="${k}" style="margin-left:auto; color:var(--coral); border-color:var(--coral); padding:2px 8px;">풀기</button></div>`; }).join('')
+    : '<p class="hint" style="margin:0;">지정된 학원 휴일이 없어요</p>';
+  box.querySelectorAll('[data-ah-del]').forEach(b => b.onclick = ()=> toggleAcademyHoliday(b.dataset.ahDel, false));
+}
+document.addEventListener('DOMContentLoaded', ()=>{
+  const add = document.getElementById('ahAdd');
+  if(!add) return;
+  add.onclick = async ()=>{
+    const f = document.getElementById('ahFrom').value, t = document.getElementById('ahTo').value || f;
+    const name = document.getElementById('ahName').value.trim() || '학원 휴일';
+    if(!f){ toast('날짜를 골라 주세요'); return; }
+    if(t < f){ toast('끝 날짜가 시작 날짜보다 앞이에요'); return; }
+    const o = academyHolidays(); let n = 0;
+    for(let d = new Date(f + 'T00:00:00'); dateKeyOf(d) <= t && n < 120; d.setDate(d.getDate() + 1)){ o[dateKeyOf(d)] = name; n++; }
+    if(!(await saveAcademyHolidays(o))) return;
+    toast(`${n}일을 학원 휴일로 지정했어요 (모든 원생 휴강)`);
+    document.getElementById('ahFrom').value = ''; document.getElementById('ahTo').value = ''; document.getElementById('ahName').value = '';
+    refreshAfterHolidayChange();
+  };
+});
 function getHolidayName(key){
+  const ah = acadHolidayName(key);
+  if(ah) return '🏫 ' + ah + (SPECIFIC_HOLIDAYS[key] || FIXED_HOLIDAYS[key.slice(5)] ? ' · ' + (SPECIFIC_HOLIDAYS[key] || FIXED_HOLIDAYS[key.slice(5)]) : '');
   if(SPECIFIC_HOLIDAYS[key]) return SPECIFIC_HOLIDAYS[key];
   const md = key.slice(5);
   return FIXED_HOLIDAYS[md] || null;
@@ -4162,7 +4241,8 @@ function renderWeekView(){
   perDay.forEach((pd,pi)=>{
     const dow = pd.d.getDay();
     const cls = (pd.key===todayKey?' today':'') + (dow===0?' sun':'') + (pd.hol?' hol':'');
-    html += `<div class="wk-head day${pi%2?' alt':''}${cls}" data-date="${pd.key}">${DOW_CHARS[dow]}<small>${pd.d.getMonth()+1}/${pd.d.getDate()}</small></div>`;
+    const wkHol = acadHolidayName(pd.key);
+    html += `<div class="wk-head day${pi%2?' alt':''}${cls}" data-date="${pd.key}"${wkHol ? ` title="${escapeHtml(wkHol)}" style="color:#B03A2E;"` : ''}>${DOW_CHARS[dow]}<small>${pd.d.getMonth()+1}/${pd.d.getDate()}${wkHol ? ' 🏫휴강' : ''}</small></div>`;
   });
   html += '<div class="wk-allday" style="border-left:none; font-size:9px; opacity:.6; text-align:right; padding-right:4px;">종일</div>';
   perDay.forEach((pd,pi)=>{
@@ -4927,9 +5007,26 @@ document.getElementById('dayMakeupStudentSearch').addEventListener('focus', func
   renderDaySearchDropdown(this, document.getElementById('dayMakeupStudentDropdown'), setDayMakeupStudent);
 });
 
+function renderDayHolidayBox(){
+  const box = document.getElementById('dayHolidayBox');
+  if(!box || !dayDetailDate) return;
+  const ah = acadHolidayName(dayDetailDate);
+  box.innerHTML = ah
+    ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#FDECEA; border:1px solid #F3B7AE; border-radius:8px;"><b style="color:#B03A2E;">🏫 ${escapeHtml(ah)} · 모든 원생 휴강</b><button type="button" class="btn ghost sm" id="dayHolOff" style="margin-left:auto;">학원 휴일 풀기</button></div>`
+    : `<button type="button" class="btn ghost sm" id="dayHolOn" style="color:#B03A2E; border-color:#F3B7AE;">🏫 이 날을 학원 휴일로 지정 (모든 원생 휴강)</button>`;
+  const on = document.getElementById('dayHolOn'), off = document.getElementById('dayHolOff');
+  if(on) on.onclick = ()=>{
+    const def = getHolidayName(dayDetailDate) || '학원 휴일';
+    const label = prompt('휴일 이름 (예: 학원 휴일, 겨울방학, 원장님 연수)', def);
+    if(label === null) return;
+    toggleAcademyHoliday(dayDetailDate, true, label.trim() || '학원 휴일');
+  };
+  if(off) off.onclick = ()=>{ if(confirm(`${dayDetailDate} 학원 휴일을 풀까요? 수업이 다시 시간표대로 잡혀요.`)) toggleAcademyHoliday(dayDetailDate, false); };
+}
 function openDayDetail(dateKey){
   dayDetailDate = dateKey;
   document.getElementById('dayDetailTitle').textContent = dateKey;
+  renderDayHolidayBox();
   setDayAbsentStudent(lastAddedStudentName || null);
   setDayMakeupStudent(lastAddedStudentName || null);
   ['dayMakeupTime','dayMakeupEndTime','dayAbsentTime','dayAbsentEndTime'].forEach(id=>document.getElementById(id).value='');
@@ -5579,6 +5676,7 @@ function showCompactView(){
 function openManageDetail(name){
   const s = DATA.students.find(x=>x.이름===name);
   if(!s) return;
+  window.__mdName = name;
   document.getElementById('manageResults').innerHTML = '';
   document.getElementById('manageDetail').style.display = 'block';
   document.getElementById('md_originalName').value = s.이름;
@@ -6462,6 +6560,7 @@ async function renderRecordHome(){
   const ev = collectCalEvents()[today] || { absent:[], makeup:[], other:[] };
   const absentNames = new Set(ev.absent.map(a => a.name));
   const items = getDaySchedule(today).filter(it => it.kind !== 'absent' && it.kind !== 'moved');
+  const todayHol = acadHolidayName(today);
   // 같은 시간대(시작~끝)끼리 묶기
   const rows = [];
   items.forEach(it=>{
@@ -6498,7 +6597,9 @@ async function renderRecordHome(){
       : (done || att || !first) ? '' : `<span class="att-pair"><button type="button" class="att-mini in" data-att-in="${en}">출석</button><button type="button" class="att-mini out" data-att-out="${en}">결석</button></span>`;
     return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}"><span data-today-name="${en}">${done ? '✓ ' : att ? '🙋 ' : ''}${en}${ab ? ' (결석)' : ''}</span>${btns}</span>`;
   };
-  if(!rows.length && !absentNames.size){
+  if(todayHol && !rows.length){
+    list.innerHTML = `<div style="padding:10px 12px; background:#FDECEA; border:1px solid #F3B7AE; border-radius:8px; color:#B03A2E; font-weight:700;">🏫 오늘은 ${escapeHtml(todayHol)}이에요 · 모든 원생 휴강</div>`;
+  }else if(!rows.length && !absentNames.size){
     list.innerHTML = '<p class="hint" style="margin:0;">오늘은 수업이 없습니다</p>';
   }else{
     let html = '';
@@ -6927,14 +7028,15 @@ function monthlyAttendanceHtml(name){
 var attEdMonth = '', attEdOpenMk = '', attEdEditMk = '';
 function ymAdd(ym, d){ const [y,m] = ym.split('-').map(Number); const x = new Date(y, m-1+d, 1); return x.getFullYear() + '-' + String(x.getMonth()+1).padStart(2,'0'); }
 // 시간표에서 이 학생 수업이 있는 날 (그 달)
-function studentClassDates(name, ym){
+function studentClassDates(name, ym, onlyHoliday){
   const out = {};
   if(!timetableData && !(DATA.ttAdds||[]).length) return out;
   const [y,m] = ym.split('-').map(Number), last = new Date(y, m, 0).getDate();
   for(let d = 1; d <= last; d++){
     const k = ym + '-' + String(d).padStart(2,'0');
     let items = [];
-    try{ items = getDaySchedule(k) || []; }catch(e){ items = []; }
+    if(onlyHoliday && !acadHolidayName(k)) continue;
+    try{ items = getDaySchedule(k, !!onlyHoliday) || []; }catch(e){ items = []; }
     const hit = items.find(it => (it.kind === 'class') && namesInLabel(it.label).names.includes(name));
     if(hit) out[k] = minToHm(hit.start) + (hit.end ? '~' + minToHm(hit.end) : '');
   }
@@ -6949,7 +7051,9 @@ function attendanceRows(name, ym){
   st.pairs.forEach(p => p.absents.forEach(a => { mkOf[a] = p.makeup; }));
   const mkDays = new Set(st.makeups);
   const cls = studentClassDates(name, ym);
-  const dates = new Set(Object.keys(cls));
+  const hol = studentClassDates(name, ym, true);   // 학원 휴일이라 빠진 수업 날
+  Object.keys(cls).forEach(k => delete hol[k]);
+  const dates = new Set(Object.keys(cls).concat(Object.keys(hol)));
   Object.keys(absRec).forEach(d => dates.add(d));
   (DATA.attendance || []).forEach(x => { if(x.name === name) dates.add(x.date); });
   Object.keys(attMemoLocal()).forEach(k => { const [n, d] = k.split('|'); if(n === name) dates.add(d); });
@@ -6960,7 +7064,7 @@ function attendanceRows(name, ym){
     const lesson = recs.some(r => recDate(r) === d && !isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제']));
     const status = absRec[d] ? '결석' : (att[d] || (lesson ? '출석' : ''));
     const mkRec = mkOf[d] ? recs.find(r => toDateInputValue(r['보강일자']) === mkOf[d]) : null;
-    return { date:d, time: cls[d] || '', planned: !!cls[d], status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkDays.has(d), memo: attMemoOf(name, d), mkRec,
+    return { date:d, time: cls[d] || hol[d] || '', planned: !!cls[d], holiday: hol[d] && !absRec[d] && !att[d] && !lesson ? acadHolidayName(d) : '', status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkDays.has(d), memo: attMemoOf(name, d), mkRec,
       mkTime: mkRec && mkRec['보강시간'] ? fmtDT(mkRec['보강시간']).slice(-5) : '' };
   });
 }
@@ -6976,6 +7080,7 @@ function attendanceEditorHtml(name){
     const wk = wkOf(r.date);
     const head = wk !== lastWk ? `<div style="margin-top:8px; font-size:12.5px; font-weight:700; color:var(--teal,#0f766e);">${WK[wk]} 주</div>` : '';
     lastWk = wk;
+    if(r.holiday) return head + `<div style="display:flex; gap:6px; align-items:center; padding:5px 0; border-top:1px solid var(--line,#e6eaf0);"><b style="min-width:70px; color:#B03A2E;">${dl(r.date)}</b><span style="font-size:12px; opacity:.7;">${r.time}</span><span style="font-size:12.5px; color:#B03A2E; font-weight:700;">🏫 ${escapeHtml(r.holiday)} · 휴강</span></div>`;
     const future = r.date > today;
     const stTxt = r.status ? '' : (future ? '<span style="font-size:12px; opacity:.6;">예정</span>' : '<span style="font-size:12px; color:#B4532A;">미입력</span>');
     return head + `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:5px 0; border-top:1px solid var(--line,#e6eaf0);">

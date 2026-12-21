@@ -6962,28 +6962,27 @@ async function saveExtras(base){
 }
 
 // ---------------- ⑥ 보강 빈 시간 추천 ----------------
-// 앞으로 14일 동안, 내 수업·보강·일정과 겹치지 않고 그 학생의 수업·테스트와도 겹치지 않는 1시간
+// 앞으로 14일 동안, 그 요일 정규 수업 시간대(첫 수업 시작 ~ 마지막 수업 끝) 안의 빈 1시간만 추천
+// (정규 수업이 없는 요일·시간대는 추천하지 않음, 학생 본인 수업·테스트와도 안 겹치게)
 function suggestMakeupSlots(name, maxCount){
-  const mine = getMyClasses();
-  let open = 14*60, close = 22*60;
-  if(mine.length){ open = Math.min(...mine.map(c=>c.start)); close = Math.max(...mine.map(c=>c.end)); }
+  const mine = getMyClasses().filter(c => !c.excluded);
   const now = new Date(), nowMin = now.getHours()*60 + now.getMinutes();
-  const out = [];
-  for(let i = 0; i < 14 && out.length < (maxCount || 8); i++){
+  const out = [], max = maxCount || 8;
+  for(let i = 0; i < 14 && out.length < max; i++){
     const k = dateKeyOf(new Date(Date.now() + i*864e5));
     const dow = new Date(k + 'T00:00:00').getDay();
-    if(dow === 0 || getHolidayName(k)) continue;
-    const items = getDaySchedule(k);
-    // 이 날 수업이 있는 시간대 안에서만 (학원이 여는 시간)
+    if(getHolidayName(k)) continue;
     const dayClasses = mine.filter(c => c.dow === dow);
-    const dOpen = dayClasses.length ? Math.min(open, ...dayClasses.map(c=>c.start)) : open;
-    const dClose = dayClasses.length ? Math.max(...dayClasses.map(c=>c.end), close) : close;
-    let perDay = 0; // 하루에 3개까지만 (여러 날짜를 고를 수 있게)
-    for(let t = Math.ceil(dOpen/60)*60; t + 60 <= dClose && out.length < (maxCount || 8) && perDay < 3; t += 60){
+    if(!dayClasses.length) continue;
+    const dOpen = Math.min(...dayClasses.map(c=>c.start)), dClose = Math.max(...dayClasses.map(c=>c.end));
+    const items = getDaySchedule(k);
+    let perDay = 0, lastEnd = -1; // 하루에 3개까지만, 서로 안 겹치게
+    for(let t = dOpen; t + 60 <= dClose && out.length < max && perDay < 3; t += 30){
+      if(t < lastEnd) continue;
       if(i === 0 && t <= nowMin + 30) continue;
       const busyMe = items.some(it => !NO_CLASH[it.kind] && it.start < t+60 && t < it.end);
       const busyStu = items.some(it => it.kind !== 'absent' && namesIn(it.label).includes(name) && it.start < t+60 && t < it.end);
-      if(!busyMe && !busyStu){ out.push({ date:k, start:t, end:t+60 }); perDay++; }
+      if(!busyMe && !busyStu){ out.push({ date:k, start:t, end:t+60 }); perDay++; lastEnd = t + 60; }
     }
   }
   return out;
@@ -6991,8 +6990,8 @@ function suggestMakeupSlots(name, maxCount){
 function renderMakeupSlots(name, box){
   if(!getMyClasses().length && CONFIG.timetableSheetId){ box.innerHTML = '<p class="hint">시간표를 불러오는 중입니다. 잠시 뒤 다시 눌러주세요</p>'; ensureTimetableLoaded(); return; }
   const slots = suggestMakeupSlots(name, 8);
-  if(!slots.length){ box.innerHTML = '<p class="hint" style="margin:4px 0;">앞으로 2주 안에 겹치지 않는 1시간을 찾지 못했습니다</p>'; return; }
-  box.innerHTML = '<div style="font-size:12px; margin:2px 0 2px; opacity:.8;">겹치지 않는 1시간 (누르면 보강 입력 창이 열립니다)</div>' +
+  if(!slots.length){ box.innerHTML = '<p class="hint" style="margin:4px 0;">앞으로 2주 안에 정규 수업 시간대 중 비는 1시간을 찾지 못했습니다</p>'; return; }
+  box.innerHTML = '<div style="font-size:12px; margin:2px 0 2px; opacity:.8;">정규 수업 시간대 중 비는 1시간 (누르면 보강 입력 창이 열립니다)</div>' +
     slots.map((s,i)=>{ const d = new Date(s.date + 'T00:00:00'); return `<span class="slot-chip" data-slot="${i}">${d.getMonth()+1}/${d.getDate()}(${DOW_CHARS[d.getDay()]}) ${minToHm(s.start)}~${minToHm(s.end)}</span>`; }).join('');
   box.querySelectorAll('[data-slot]').forEach(el=>el.addEventListener('click', ()=>{
     const s = slots[+el.dataset.slot];

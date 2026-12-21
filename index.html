@@ -1242,6 +1242,17 @@
   </div>
 </div>
 
+<div class="modal-overlay" id="textOutModal" style="display:none;">
+  <div class="modal-box" style="max-width:460px; max-height:88vh; overflow-y:auto;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <b id="textOutTitle" style="font-size:15px;"></b>
+      <button class="btn sm" id="textOutClose">닫기</button>
+    </div>
+    <div id="textOutExtra"></div>
+    <textarea id="textOutArea" rows="14" style="width:100%; font-size:14px; line-height:1.55;"></textarea>
+    <div style="display:flex; gap:6px; margin-top:8px;"><button class="btn primary sm" id="textOutCopy">📋 복사하기</button><span class="hint" style="margin:0; align-self:center;">고쳐 쓴 다음 복사해도 돼요</span></div>
+  </div>
+</div>
 <div class="modal-overlay" id="dayDetailModal" style="display:none;">
   <div class="modal-box" style="max-width:400px; max-height:85vh; overflow-y:auto;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
@@ -2621,6 +2632,21 @@ async function loadData(){
     if(status) status.innerHTML = '<span class="status-dot no"></span>웹앱 URL이 설정되지 않았습니다';
     return;
   }
+  // 빠르게 열기: 처음 켤 때는 이 기기에 저장된 마지막 자료로 화면부터 보여주고, 새 자료는 뒤에서 받아옴
+  if(!DATA.students || !DATA.students.length){
+    let cached = null;
+    try{ cached = JSON.parse(localStorage.getItem('lastData') || 'null'); }catch(e){}
+    if(cached && cached.students && cached.students.length){
+      DATA = cached;
+      try{ splitArchivedLessons(); }catch(e){}
+      if(status) status.innerHTML = '<span class="status-dot"></span>최신 자료 불러오는 중… (잠깐 동안은 ' + (localStorage.getItem('lastDataAt') || '지난번') + ' 자료)';
+      try{ renderCalendar(); }catch(e){}
+      setSearchEnabled(true);
+      window.__fromCache = true;
+      if(typeof afterDataLoaded === 'function') try{ afterDataLoaded(); }catch(e){}
+      window.__fromCache = false;
+    }
+  }
   try{
     const data = await apiGet();
     if(data.error) throw new Error(data.error);
@@ -3996,6 +4022,7 @@ async function toggleAcademyHoliday(key, on, label){
   if(!(await saveAcademyHolidays(o))) return;
   toast(on ? `${key} 학원 휴일로 지정했어요 (모든 원생 휴강)` : `${key} 학원 휴일을 풀었어요`);
   refreshAfterHolidayChange();
+  if(on) setTimeout(()=> openHolidayNotice([key]), 300);
 }
 function refreshAfterHolidayChange(){
   try{ renderAcademyHolidayList(); }catch(e){}
@@ -4005,15 +4032,45 @@ function refreshAfterHolidayChange(){
   try{ renderRecordHome(); }catch(e){}
   try{ if(window.__mdName && document.getElementById('manageDetail').style.display !== 'none') renderStudentHistory(window.__mdName, true); }catch(e){}
 }
+// 학원 휴일에 원래 수업이 있던 학생
+function holidayAffected(dates){
+  const set = new Set();
+  dates.forEach(k => { try{ getDaySchedule(k, true).forEach(it => { if(it.kind === 'class' || it.kind === 'test' || it.kind === 'addtest') namesInLabel(it.label).names.forEach(n => set.add(n)); }); }catch(e){} });
+  return [...set].sort((a,b)=> a.localeCompare(b, 'ko'));
+}
+function holidayNoticeText(dates){
+  const W = ['일','월','화','수','목','금','토'];
+  const md = d => { const x = new Date(d + 'T00:00:00'); return `${x.getMonth()+1}월 ${x.getDate()}일(${W[x.getDay()]})`; };
+  dates = dates.slice().sort();
+  const name = acadHolidayName(dates[0]) || '학원 휴일';
+  const when = dates.length === 1 ? md(dates[0]) + '은' : `${md(dates[0])}부터 ${md(dates[dates.length-1])}까지는`;
+  const lc = name.charCodeAt(name.length - 1), jong = lc >= 0xAC00 && lc <= 0xD7A3 ? (lc - 0xAC00) % 28 : 0;
+  const ro = (jong === 0 || jong === 8) ? '로' : '으로';   // 받침 없거나 ㄹ이면 '로'
+  return `[학원 안내]\n안녕하세요. ${when} ${name}${ro} 수업이 없습니다.\n해당 날짜 수업은 쉬어 가며, 보강이 필요한 경우 따로 안내드리겠습니다.\n감사합니다.`;
+}
+function openHolidayNotice(dates){
+  const n = holidayAffected(dates);
+  openTextOut('학원 휴일 안내 문구', holidayNoticeText(dates), n.length ? `<p class="hint" style="margin:0 0 6px;">이 날 원래 수업이 있던 학생 <b>${n.length}명</b>: ${n.map(escapeHtml).join(', ')}</p>` : '<p class="hint" style="margin:0 0 6px;">시간표에서 이 날 수업이 있던 학생을 찾지 못했어요</p>');
+}
 function renderAcademyHolidayList(){
   const box = document.getElementById('ahList');
   if(!box) return;
   const o = academyHolidays(), keys = Object.keys(o).sort();
   const W = ['일','월','화','수','목','금','토'];
   const recent = keys.filter(k => k >= todayStr().slice(0,7) + '-01' || keys.length <= 30);
-  box.innerHTML = recent.length ? recent.map(k => { const d = new Date(k + 'T00:00:00'); return `<div style="display:flex; align-items:center; gap:8px; padding:4px 0; border-top:1px solid var(--line,#e6eaf0);"><b>${d.getMonth()+1}/${d.getDate()}(${W[d.getDay()]})</b><span>${escapeHtml(o[k] || '학원 휴일')}</span><button type="button" class="btn ghost sm" data-ah-del="${k}" style="margin-left:auto; color:var(--coral); border-color:var(--coral); padding:2px 8px;">풀기</button></div>`; }).join('')
+  const groups = [];
+  recent.forEach(k => { const g = groups[groups.length-1]; const prev = g && g[g.length-1]; if(prev && o[prev] === o[k] && (new Date(k + 'T00:00:00') - new Date(prev + 'T00:00:00')) === 864e5) g.push(k); else groups.push([k]); });
+  const ml = k => { const d = new Date(k + 'T00:00:00'); return `${d.getMonth()+1}/${d.getDate()}(${W[d.getDay()]})`; };
+  box.innerHTML = groups.length ? groups.map((g,i) => `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:4px 0; border-top:1px solid var(--line,#e6eaf0);"><b>${ml(g[0])}${g.length > 1 ? ' ~ ' + ml(g[g.length-1]) : ''}</b><span>${escapeHtml(o[g[0]] || '학원 휴일')}</span><button type="button" class="btn sm" data-ah-notice="${i}" style="margin-left:auto; padding:2px 8px;">📨 안내 문구</button><button type="button" class="btn ghost sm" data-ah-del="${i}" style="color:var(--coral); border-color:var(--coral); padding:2px 8px;">풀기</button></div>`).join('')
     : '<p class="hint" style="margin:0;">지정된 학원 휴일이 없어요</p>';
-  box.querySelectorAll('[data-ah-del]').forEach(b => b.onclick = ()=> toggleAcademyHoliday(b.dataset.ahDel, false));
+  box.querySelectorAll('[data-ah-notice]').forEach(b => b.onclick = ()=> openHolidayNotice(groups[+b.dataset.ahNotice]));
+  box.querySelectorAll('[data-ah-del]').forEach(b => b.onclick = async ()=>{
+    const g = groups[+b.dataset.ahDel];
+    if(g.length > 1 && !confirm(`${g.length}일 학원 휴일을 모두 풀까요?`)) return;
+    const oo = academyHolidays(); g.forEach(k => delete oo[k]);
+    if(!(await saveAcademyHolidays(oo))) return;
+    toast('학원 휴일을 풀었어요'); refreshAfterHolidayChange();
+  });
 }
 document.addEventListener('DOMContentLoaded', ()=>{
   const add = document.getElementById('ahAdd');
@@ -4027,6 +4084,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
     for(let d = new Date(f + 'T00:00:00'); dateKeyOf(d) <= t && n < 120; d.setDate(d.getDate() + 1)){ o[dateKeyOf(d)] = name; n++; }
     if(!(await saveAcademyHolidays(o))) return;
     toast(`${n}일을 학원 휴일로 지정했어요 (모든 원생 휴강)`);
+    const rng = []; for(let d = new Date(f + 'T00:00:00'); dateKeyOf(d) <= t && rng.length < 120; d.setDate(d.getDate() + 1)) rng.push(dateKeyOf(d));
+    setTimeout(()=> openHolidayNotice(rng), 300);
     document.getElementById('ahFrom').value = ''; document.getElementById('ahTo').value = ''; document.getElementById('ahName').value = '';
     refreshAfterHolidayChange();
   };
@@ -5012,7 +5071,7 @@ function renderDayHolidayBox(){
   if(!box || !dayDetailDate) return;
   const ah = acadHolidayName(dayDetailDate);
   box.innerHTML = ah
-    ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#FDECEA; border:1px solid #F3B7AE; border-radius:8px;"><b style="color:#B03A2E;">🏫 ${escapeHtml(ah)} · 모든 원생 휴강</b><button type="button" class="btn ghost sm" id="dayHolOff" style="margin-left:auto;">학원 휴일 풀기</button></div>`
+    ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#FDECEA; border:1px solid #F3B7AE; border-radius:8px;"><b style="color:#B03A2E;">🏫 ${escapeHtml(ah)} · 모든 원생 휴강</b><button type="button" class="btn sm" id="dayHolNotice" style="margin-left:auto;">📨 안내 문구</button><button type="button" class="btn ghost sm" id="dayHolOff">학원 휴일 풀기</button>${(()=>{ const n = holidayAffected([dayDetailDate]); return n.length ? `<div style="flex-basis:100%; font-size:12.5px;">휴강되는 학생 ${n.length}명: ${n.map(escapeHtml).join(', ')}</div>` : ''; })()}</div>`
     : `<button type="button" class="btn ghost sm" id="dayHolOn" style="color:#B03A2E; border-color:#F3B7AE;">🏫 이 날을 학원 휴일로 지정 (모든 원생 휴강)</button>`;
   const on = document.getElementById('dayHolOn'), off = document.getElementById('dayHolOff');
   if(on) on.onclick = ()=>{
@@ -5021,6 +5080,8 @@ function renderDayHolidayBox(){
     if(label === null) return;
     toggleAcademyHoliday(dayDetailDate, true, label.trim() || '학원 휴일');
   };
+  const nb = document.getElementById('dayHolNotice');
+  if(nb) nb.onclick = ()=> openHolidayNotice([dayDetailDate]);
   if(off) off.onclick = ()=>{ if(confirm(`${dayDetailDate} 학원 휴일을 풀까요? 수업이 다시 시간표대로 잡혀요.`)) toggleAcademyHoliday(dayDetailDate, false); };
 }
 function openDayDetail(dateKey){
@@ -5571,6 +5632,9 @@ function makeupStatus(name){
     if(!mkMap[m]) mkMap[m] = new Set();
     String(r['보강대상결석']||'').split(',').map(x=>toDateInputValue(x.trim())).filter(Boolean).forEach(a=>mkMap[m].add(a));
   });
+  // 보강 날 결석(출결 시트 '결석')이면 그 보강은 안 한 것으로 → 결석이 다시 '남은 결석'
+  const missed = new Set((DATA.attendance || []).filter(x => x.name === name && x.status === '결석' && mkMap[x.date] && !abs.includes(x.date)).map(x => x.date));
+  Object.keys(mkMap).forEach(m => { if(missed.has(m)) delete mkMap[m]; });
   const mks = Object.keys(mkMap).sort();
   const left = abs.filter(a => !waived.includes(a)), pairs = [];
   // ① 채울 결석을 직접 고른 보강 (보강 한 번으로 여러 결석 가능)
@@ -5588,7 +5652,7 @@ function makeupStatus(name){
     else { pairs.push({ absents:[left[i]], makeup:m }); left.splice(i,1); }
   });
   pairs.sort((a,b)=> a.makeup.localeCompare(b.makeup));
-  return { absences:abs, waived, makeups:mks, pairs, remaining:left };
+  return { absences:abs, waived, makeups:mks, pairs, remaining:left, missedMakeups:[...missed].sort() };
 }
 // 결석을 보강 남음에서 빼기 / 되돌리기
 async function setAbsenceWaived(name, date, on){
@@ -6425,6 +6489,7 @@ function showGradePromoted(){
   document.getElementById('gradeOk').onclick = ()=>{ try{ localStorage.setItem('gradeSeen', String(g.year)); }catch(e){} document.getElementById('gradeModal').style.display = 'none'; };
 }
 function afterDataLoaded(){
+  if(window.__fromCache){ renderRecordHome(); return; }   // 저장된 자료로 먼저 보여줄 때는 화면만 (시트에 쓰는 작업은 새 자료 받은 뒤)
   setTimeout(showGradePromoted, 800);
   renderRecordHome();
   setTimeout(async ()=>{ await migrateSheetCurriculum(); cleanBlankArchived(); }, 500);
@@ -6434,14 +6499,35 @@ function afterDataLoaded(){
 }
 const nameMatchCache = { src:null, list:[] };
 // 글에서 학생 이름 찾기 (긴 이름 먼저: '김도경'이 '김도'보다 우선)
+// 시간표에 다르게 적힌 이름 (설정 시트 studentAliases = {"지효":"김지효"})
+function studentAliases(){
+  let o = {};
+  try{ o = JSON.parse((DATA && DATA.settings && DATA.settings.studentAliases) || 'null') || null; }catch(e){ o = null; }
+  if(!o){ try{ o = JSON.parse(localStorage.getItem('studentAliasesLocal') || '{}') || {}; }catch(e){ o = {}; } }
+  return o;
+}
+function aliasesOf(name){ const o = studentAliases(); return Object.keys(o).filter(k => o[k] === name); }
+async function saveAliasesFor(name, list){
+  const o = studentAliases();
+  Object.keys(o).forEach(k => { if(o[k] === name) delete o[k]; });
+  list.forEach(a => { a = a.trim(); if(a && a !== name) o[a] = name; });
+  const json = JSON.stringify(o);
+  DATA.settings = DATA.settings || {}; DATA.settings.studentAliases = json;
+  try{ localStorage.setItem('studentAliasesLocal', json); }catch(e){}
+  nameMatchCache.src = null;
+  try{ const res = await apiPost('saveSettings', { settings: JSON.stringify({ studentAliases: json }) }); if(res && res.error){ toast(res.error); return false; } }catch(e){ toast('저장 실패: ' + e.message); return false; }
+  return true;
+}
 function namesIn(text){
-  if(nameMatchCache.src !== DATA.students){
-    nameMatchCache.src = DATA.students;
-    nameMatchCache.list = (DATA.students || []).map(s => s.이름).filter(Boolean).sort((a,b)=> b.length - a.length);
+  const al = studentAliases(), alKey = JSON.stringify(al);
+  if(nameMatchCache.src !== DATA.students || nameMatchCache.al !== alKey){
+    nameMatchCache.src = DATA.students; nameMatchCache.al = alKey;
+    const real = new Set((DATA.students || []).map(s => s.이름).filter(Boolean));
+    nameMatchCache.list = [...real].map(n => [n, n]).concat(Object.keys(al).filter(a => real.has(al[a])).map(a => [a, al[a]])).sort((a,b)=> b[0].length - a[0].length);
   }
   let t = String(text || '');
   const out = [];
-  nameMatchCache.list.forEach(n=>{ if(t.includes(n)){ out.push({ name:n, pos:t.indexOf(n) }); t = t.split(n).join('\u0000'.repeat(n.length)); } });
+  nameMatchCache.list.forEach(([n, real])=>{ if(t.includes(n)){ if(!out.some(x => x.name === real)) out.push({ name:real, pos:t.indexOf(n) }); t = t.split(n).join('\u0000'.repeat(n.length)); } });
   return out.sort((a,b)=> a.pos - b.pos).map(x => x.name);
 }
 // 시간표 칸 글자에서 학생 이름 찾기: 학생DB 이름 + 학생DB에 없어도 사람 이름처럼 보이는 것(성+이름 2~4글자)
@@ -6451,7 +6537,7 @@ function namesInLabel(text){
   const t = String(text || '');
   const db = namesIn(t);
   let rest = t;
-  db.forEach(n => { rest = rest.split(n).join(' '); });
+  db.forEach(n => { rest = rest.split(n).join(' '); aliasesOf(n).forEach(a => { rest = rest.split(a).join(' '); }); });
   const extra = [];
   rest.split(/[\s,()\/·\[\]{}<>:;~\-–+&]+/).forEach(w=>{
     if(/^[가-힣]{2,4}$/.test(w) && KR_SURNAMES.includes(w[0]) && !NOT_NAME_RE.test(w) && !/[초중고]$/.test(w) && !db.includes(w) && !extra.includes(w)) extra.push(w);
@@ -6587,15 +6673,21 @@ async function renderRecordHome(){
   rows.slice().sort((a,b)=> a.start - b.start).forEach(r => r.names.forEach(n => { if(!timeOf[n] || (r.kind !== 'test' && timeOf[n].kind === 'test')) timeOf[n] = { start:r.start, end:r.end, kind:r.kind }; }));
   todayTimeOf = timeOf; todayAbsentRec = {};
   ev.absent.forEach(a => { todayAbsentRec[a.name] = a.record; });
+  // 오늘(또는 날짜가 지난) 재시험이 있는 학생
+  const rtToday = {};
+  try{ pendingRetests().forEach(x => { if(x.q.date && x.q.date <= today){ const n = x.r['학생이름']; (rtToday[n] = rtToday[n] || []).push({ over: x.q.date < today, toString(){ return x.q.date; } }); } }); }catch(e){}
   // 출석·결석 버튼은 학생마다 한 번만: 그 학생의 첫 수업 칸에만 (결석 취소는 아래 결석 줄에서)
   const chip = (n, r) => {
-    const done = !!findTodayRecord(n), ab = absentNames.has(n), att = !done && !ab && attendedToday().includes(n);
+    const mkMiss = !absentNames.has(n) && (DATA.attendance || []).some(x => x.date === today && x.name === n && x.status === '결석');
+    const done = !!findTodayRecord(n), ab = absentNames.has(n) || mkMiss, att = !done && !ab && attendedToday().includes(n);
     const en = escapeHtml(n);
+    if(mkMiss){ const t0m = timeOf[n], firstM = !r || !t0m || (r.start === t0m.start && r.kind === t0m.kind); return `<span class="today-name absent"><span data-today-name="${en}">${en} (보강 결석)</span>${firstM ? `<button type="button" class="att-mini undo" data-att-mkundo="${en}">취소</button>` : ''}</span>`; }
     const t0 = timeOf[n], first = !r || !t0 || (r.start === t0.start && r.kind === t0.kind);
     const btns = ab ? ''
       : (att && first) ? `<button type="button" class="att-mini undo" data-att-unmark="${en}" title="출석 취소">출석 취소</button>`
       : (done || att || !first) ? '' : `<span class="att-pair"><button type="button" class="att-mini in" data-att-in="${en}">출석</button><button type="button" class="att-mini out" data-att-out="${en}">결석</button></span>`;
-    return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}"><span data-today-name="${en}">${done ? '✓ ' : att ? '🙋 ' : ''}${en}${ab ? ' (결석)' : ''}</span>${btns}</span>`;
+    const rtb = (first && rtToday[n]) ? `<span title="재시험 ${rtToday[n].join(', ')}" style="font-size:11px; font-weight:700; color:#fff; background:${rtToday[n].some(x => x.over) ? '#c0392b' : '#B4532A'}; border-radius:8px; padding:0 6px; margin-left:3px;">재시험${rtToday[n].some(x => x.over) ? ' 지남' : ''}</span>` : '';
+    return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}"><span data-today-name="${en}">${done ? '✓ ' : att ? '🙋 ' : ''}${en}${ab ? ' (결석)' : ''}</span>${rtb}${btns}</span>`;
   };
   if(todayHol && !rows.length){
     list.innerHTML = `<div style="padding:10px 12px; background:#FDECEA; border:1px solid #F3B7AE; border-radius:8px; color:#B03A2E; font-weight:700;">🏫 오늘은 ${escapeHtml(todayHol)}이에요 · 모든 원생 휴강</div>`;
@@ -6659,6 +6751,7 @@ async function renderRecordHome(){
   list.querySelectorAll('[data-att-in]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); markAttended(b.dataset.attIn); toast(`${b.dataset.attIn} 출석`); renderRecordHome(); }));
   list.querySelectorAll('[data-att-out]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); markAbsentToday(b.dataset.attOut, b); }));
   list.querySelectorAll('[data-att-unmark]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); unmarkAttended(b.dataset.attUnmark); toast(`${b.dataset.attUnmark} 출석을 취소했어요`); renderRecordHome(); }));
+  list.querySelectorAll('[data-att-mkundo]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); attSet(b.dataset.attMkundo, ''); toast(`${b.dataset.attMkundo} 보강 결석을 취소했어요`); renderRecordHome(); }));
   list.querySelectorAll('[data-att-undo]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); undoAbsentToday(b.dataset.attUndo, b); }));
   block.style.display = '';
 }
@@ -6727,8 +6820,15 @@ function goRecordFor(name){
   document.getElementById('studentChip').scrollIntoView({ behavior:'smooth', block:'center' });
 }
 async function markAbsentToday(name, btn){
-  if(!confirm(`${name} 오늘 결석으로 등록할까요?`)) return;
   const t = todayTimeOf[name];
+  if(t && (t.kind === 'makeup' || t.kind === 'makeuptest' || (t.kind === 'test' && isMakeupOnlyToday(name)))){
+    if(!confirm(`${name} 오늘 보강에 안 왔다고 할까요?\n(원래 결석이 다시 '보강 남은 결석'으로 돌아가요)`)) return;
+    attSet(name, '결석');
+    toast(`${name} 보강 결석 · 보강을 다시 잡아 주세요`);
+    renderRecordHome();
+    return;
+  }
+  if(!confirm(`${name} 오늘 결석으로 등록할까요?`)) return;
   if(btn) btn.disabled = true;
   try{
     const res = await apiPost('addRecord', { studentName:name, absentDate: todayStr(), absentTime: t ? mmToHHMM(t.start) : '', absentEndTime: t ? mmToHHMM(t.end) : '', kind:'schedule' });
@@ -6737,6 +6837,11 @@ async function markAbsentToday(name, btn){
     toast(`${name} 결석으로 등록했어요` + calNote(res) + ' · 보강은 시간표 탭에서 잡으면 돼요');
     await loadData();
   }catch(e){ toast('저장 실패: ' + e.message); if(btn) btn.disabled = false; }
+}
+function isMakeupOnlyToday(name){
+  const today = todayStr();
+  const its = getDaySchedule(today).filter(it => namesInLabel(it.label).names.includes(name));
+  return its.length && its.every(it => it.kind === 'makeup' || it.kind === 'makeuptest');
 }
 async function undoAbsentToday(name, btn){
   const rec = todayAbsentRec[name];
@@ -7015,21 +7120,79 @@ function renderMakeupSlots(name, box){
 // ---------------- ① 학생별 수업 이력 ----------------
 let histFilter = 'all', histShow = 10;
 // 월별 출결: 「출결」 시트(출석·결석) + 수업기록(결석일자·보강일자, 오늘진도가 있는 날은 출석)
-function monthlyAttendanceHtml(name){
-  const m = {};
-  const add = (d, k) => { if(!d) return; const ym = d.slice(0,7); m[ym] = m[ym] || { 출석:new Set(), 결석:new Set(), 보강:new Set() }; m[ym][k].add(d); };
-  (DATA.attendance || []).forEach(x => { if(x.name === name && x.status) add(x.date, x.status === '결석' ? '결석' : '출석'); });
+function monthAttendanceCounts(name, ym){
+  const st = makeupStatus(name);
+  const dates = new Set();
+  (DATA.attendance || []).forEach(x => { if(x.name === name && x.status) dates.add(x.date); });
   (DATA.records || []).forEach(r => {
     if(r['학생이름'] !== name) return;
-    const ad = toDateInputValue(r["결석일자"]), md = toDateInputValue(r["보강일자"]);
-    if(ad) add(ad, '결석');
-    if(md) add(md, '보강');
-    if(!isScheduleOnly(r) && r['오늘진도']) add(recDate(r), '출석');
+    const ad = toDateInputValue(r['결석일자']);
+    if(ad) dates.add(ad);
+    if(!isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제'])) dates.add(recDate(r));
   });
-  Object.values(m).forEach(v => v.결석.forEach(d => v.출석.delete(d)));
-  const keys = Object.keys(m).sort().reverse().slice(0, 6);
+  const mkAll = new Set(st.makeups.concat(st.missedMakeups || []));
+  const c = { 출석:0, 결석:0, 보강:0, 보강결석:0, absDates:[], mkDates:[] };
+  [...dates].filter(d => d && (!ym || d.slice(0,7) === ym)).forEach(d => {
+    const v = attDayStatus(name, d);
+    const isAbs = (DATA.records || []).some(r => r['학생이름'] === name && toDateInputValue(r['결석일자']) === d);
+    if(mkAll.has(d) && !isAbs){ if(v === '결석') c.보강결석++; return; }   // 보강 날은 아래에서 셈
+    if(v === '출석') c.출석++;
+    else if(v === '결석'){ c.결석++; c.absDates.push(d); }
+  });
+  st.makeups.filter(d => !ym || d.slice(0,7) === ym).forEach(d => { c.보강++; c.mkDates.push(d); });
+  return c;
+}
+function monthlyAttendanceHtml(name){
+  const yms = new Set();
+  (DATA.attendance || []).forEach(x => { if(x.name === name && x.status) yms.add(x.date.slice(0,7)); });
+  (DATA.records || []).forEach(r => { if(r['학생이름'] !== name) return; [toDateInputValue(r['결석일자']), toDateInputValue(r['보강일자']), (!isScheduleOnly(r) && r['오늘진도']) ? recDate(r) : ''].forEach(d => { if(d) yms.add(d.slice(0,7)); }); });
+  const keys = [...yms].sort().reverse().slice(0, 6);
   if(!keys.length) return '';
-  return `<div style="margin-top:6px;"><b>📅 월별 출결</b>${canAttSheet() ? '' : ' <span style="font-size:11.5px; opacity:.7;">(서버 새 버전 배포 후 출석이 정확히 쌓여요)</span>'}<div style="display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin-top:3px; font-size:13px;">${keys.map(k => `<span>${+k.slice(5)}월</span><span>출석 <b>${m[k].출석.size}</b> · 결석 <b style="color:${m[k].결석.size ? '#c0392b' : 'inherit'};">${m[k].결석.size}</b> · 보강 <b>${m[k].보강.size}</b></span>`).join('')}</div></div>`;
+  return `<div style="margin-top:6px;"><b>📅 월별 출결</b>${canAttSheet() ? '' : ' <span style="font-size:11.5px; opacity:.7;">(서버 새 버전 배포 후 출석이 정확히 쌓여요)</span>'}<div style="display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin-top:3px; font-size:13px;">${keys.map(k => { const c = monthAttendanceCounts(name, k); return `<span>${+k.slice(5)}월</span><span>출석 <b>${c.출석}</b> · 결석 <b style="color:${c.결석 ? '#c0392b' : 'inherit'};">${c.결석}</b> · 보강 <b>${c.보강}</b>${c.보강결석 ? ` · <b style="color:#c0392b;">보강 결석 ${c.보강결석}</b>` : ''}</span>`; }).join('')}</div></div>`;
+}
+function openTextOut(title, text, extraHtml){
+  document.getElementById('textOutTitle').textContent = title;
+  document.getElementById('textOutArea').value = text;
+  document.getElementById('textOutExtra').innerHTML = extraHtml || '';
+  document.getElementById('textOutModal').style.display = 'flex';
+}
+document.getElementById('textOutClose').addEventListener('click', ()=>{ document.getElementById('textOutModal').style.display = 'none'; });
+document.getElementById('textOutCopy').addEventListener('click', async ()=>{
+  const ta = document.getElementById('textOutArea');
+  try{ await navigator.clipboard.writeText(ta.value); }catch(e){ ta.select(); try{ document.execCommand('copy'); }catch(e2){} }
+  toast('복사했어요');
+});
+// 학부모용 월말 리포트
+function monthlyReportText(name, ym){
+  const [y, m] = ym.split('-').map(Number);
+  const W = ['일','월','화','수','목','금','토'];
+  const md = d => { const x = new Date(d + 'T00:00:00'); return `${x.getMonth()+1}/${x.getDate()}(${W[x.getDay()]})`; };
+  const recs = (DATA.records || []).filter(r => r['학생이름'] === name && recDate(r).slice(0,7) === ym && !isScheduleOnly(r)).sort((a,b)=> String(a['작성일시']).localeCompare(String(b['작성일시'])));
+  const c = monthAttendanceCounts(name, ym);
+  const scores = recs.map(r => parseQuiz(r['객관식점수'])).filter(q => q.score !== '');
+  const avg = scores.length ? Math.round(scores.reduce((t,q)=> t + Number(q.score), 0) / scores.length) : null;
+  const rt = scores.filter(q => q.retest), rtPass = rt.filter(q => q.passed);
+  const pass = recs.filter(r => /PASS/i.test(String(r['개념암기결과']||''))).length, fail = recs.filter(r => /FAIL/i.test(String(r['개념암기결과']||''))).length;
+  const hw = { '○':0, '△':0, '✕':0 }; recs.forEach(r => { const v = String(r['과제확인']||'').trim(); if(hw[v] !== undefined) hw[v]++; });
+  const lessons = recs.map(r => r['오늘진도']).filter(Boolean);
+  const books = [...new Set(recs.map(r => r['교재명']).filter(Boolean))];
+  const memos = (DATA.attendance || []).filter(x => x.name === name && x.date.slice(0,7) === ym && x.memo).map(x => `${md(x.date)} ${x.memo}`)
+    .concat(Object.entries(attMemoLocal()).filter(([k]) => k.startsWith(name + '|' + ym)).map(([k,v]) => `${md(k.split('|')[1])} ${v}`));
+  const L = [];
+  L.push(`[${name} 학생 ${m}월 과학 학습 리포트]`);
+  L.push('');
+  L.push(`■ 출결: 출석 ${c.출석}회` + (c.결석 ? ` · 결석 ${c.결석}회 (${c.absDates.map(md).join(', ')})` : ' · 결석 없음') + (c.보강 ? ` · 보강 ${c.보강}회` : ''));
+  if(lessons.length) L.push(`■ 진도: ${books.length ? books.join(', ') + ' ' : ''}${lessons[0]}${lessons.length > 1 ? ' ~ ' + lessons[lessons.length-1] : ''} (수업 ${recs.length}회)`);
+  if(scores.length) L.push(`■ 객관식 시험: ${scores.length}회 평균 ${avg}점` + (rt.length ? ` · 80점 미만 재시험 ${rt.length}회 중 ${rtPass.length}회 통과` : ''));
+  if(pass + fail) L.push(`■ 개념 암기: PASS ${pass}회 / FAIL ${fail}회`);
+  if(hw['○'] + hw['△'] + hw['✕']) L.push(`■ 과제: 완료 ${hw['○']}회 · 일부 ${hw['△']}회 · 미완료 ${hw['✕']}회`);
+  if(memos.length) L.push(`■ 특이사항: ${memos.join(' / ')}`);
+  L.push('');
+  L.push('한 달 동안 성실히 따라와 주어 감사합니다. 궁금하신 점은 언제든 편하게 연락 주세요.');
+  return L.join('\n');
+}
+function openMonthlyReport(name, ym){
+  openTextOut(`${name} ${+ym.slice(5)}월 리포트`, monthlyReportText(name, ym), '<p class="hint" style="margin:0 0 6px;">학부모님께 보낼 문구예요. 이번 달 출결·진도·시험·과제·특이사항을 모았어요.</p>');
 }
 // ---------------- 학생 상세: 날짜별 출결 입력·수정 + 결석일의 보강일 채우기 ----------------
 var attEdMonth = '', attEdOpenMk = '', attEdEditMk = '';
@@ -7049,6 +7212,15 @@ function studentClassDates(name, ym, onlyHoliday){
   }
   return out;
 }
+// 하루 출결 판단 (날짜별 출결·월별 출결이 같은 규칙): 결석 기록 > 「출결」 시트 > 진도를 쓴 날은 출석
+function attDayStatus(name, d){
+  const recs = (DATA.records || []).filter(r => r['학생이름'] === name);
+  if(recs.some(r => toDateInputValue(r['결석일자']) === d)) return '결석';
+  const x = (DATA.attendance || []).find(a => a.name === name && a.date === d && a.status);
+  if(x) return x.status;
+  if(recs.some(r => recDate(r) === d && !isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제']))) return '출석';
+  return '';
+}
 function attendanceRows(name, ym){
   const recs = (DATA.records || []).filter(r => r['학생이름'] === name);
   const absRec = {};
@@ -7062,6 +7234,8 @@ function attendanceRows(name, ym){
   Object.keys(cls).forEach(k => delete hol[k]);
   const dates = new Set(Object.keys(cls).concat(Object.keys(hol)));
   Object.keys(absRec).forEach(d => dates.add(d));
+  st.makeups.concat(st.missedMakeups || []).forEach(d => dates.add(d));
+  const mkAll = new Set(st.makeups.concat(st.missedMakeups || []));
   (DATA.attendance || []).forEach(x => { if(x.name === name) dates.add(x.date); });
   Object.keys(attMemoLocal()).forEach(k => { const [n, d] = k.split('|'); if(n === name) dates.add(d); });
   recs.forEach(r => { if(!isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제'])) dates.add(recDate(r)); });
@@ -7069,9 +7243,9 @@ function attendanceRows(name, ym){
   (DATA.attendance || []).forEach(x => { if(x.name === name && x.status) att[x.date] = x.status; });
   return [...dates].filter(d => d && d.slice(0,7) === ym).sort().map(d => {
     const lesson = recs.some(r => recDate(r) === d && !isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제']));
-    const status = absRec[d] ? '결석' : (att[d] || (lesson ? '출석' : ''));
+    const status = attDayStatus(name, d);
     const mkRec = mkOf[d] ? recs.find(r => toDateInputValue(r['보강일자']) === mkOf[d]) : null;
-    return { date:d, time: cls[d] || hol[d] || '', planned: !!cls[d], holiday: hol[d] && !absRec[d] && !att[d] && !lesson ? acadHolidayName(d) : '', status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkDays.has(d), memo: attMemoOf(name, d), mkRec,
+    return { date:d, time: cls[d] || hol[d] || '', planned: !!cls[d], holiday: hol[d] && !absRec[d] && !att[d] && !lesson ? acadHolidayName(d) : '', status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkAll.has(d), makeupOnly: mkAll.has(d) && !cls[d] && !absRec[d], missedMakeup: (st.missedMakeups || []).includes(d), memo: attMemoOf(name, d), mkRec,
       mkTime: mkRec && mkRec['보강시간'] ? fmtDT(mkRec['보강시간']).slice(-5) : '' };
   });
 }
@@ -7091,13 +7265,13 @@ function attendanceEditorHtml(name){
     const future = r.date > today;
     const stTxt = r.status ? '' : (future ? '<span style="font-size:12px; opacity:.6;">예정</span>' : '<span style="font-size:12px; color:#B4532A;">미입력</span>');
     return head + `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:5px 0; border-top:1px solid var(--line,#e6eaf0);">
-      <b style="min-width:70px;">${dl(r.date)}</b>${r.time ? `<span style="font-size:12px; opacity:.7;">${r.time}</span>` : (r.isMakeupDay ? '<span style="font-size:12px; color:#1f6b3a;">보강일</span>' : '')}
+      <b style="min-width:70px;">${dl(r.date)}</b>${r.time ? `<span style="font-size:12px; opacity:.7;">${r.time}</span>` : (r.isMakeupDay ? (r.missedMakeup ? '<span style="font-size:12px; color:#c0392b; font-weight:700;">보강 결석</span>' : '<span style="font-size:12px; color:#1f6b3a; font-weight:700;">보강일</span>') : '')}
       <button type="button" class="att-mini in" data-ae="${r.date}" data-st="출석" style="${r.status==='출석'?'outline:2px solid #2e8b57; ':'opacity:.55; '}">출석</button>
       <button type="button" class="att-mini out" data-ae="${r.date}" data-st="결석" style="${r.status==='결석'?'outline:2px solid #c0392b; ':'opacity:.55; '}">결석</button>${stTxt}
       ${r.status === '결석' && r.makeup && attEdEditMk === r.date ? `<div style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; margin-top:2px; background:#EEF7F0; border:1px dashed #8FCB9F; border-radius:8px;"><span style="font-size:12.5px; color:#1f6b3a; font-weight:700;">보강일 수정</span><input type="date" class="ae-mke-date" value="${r.makeup}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><input type="time" class="ae-mke-time" value="${r.mkTime}" step="1800" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><button type="button" class="btn sm teal" data-ae-mke-save="${r.date}" style="padding:3px 10px;">수정 저장</button><button type="button" class="btn ghost sm" data-ae-mke-del="${r.date}" style="padding:3px 8px; color:var(--coral); border-color:var(--coral);">보강 지우기</button><button type="button" class="btn ghost sm" data-ae-mke-cancel="1" style="padding:3px 8px;">닫기</button></div>`
       : r.status === '결석' ? (r.makeup && attEdOpenMk !== r.date ? `<span style="font-size:12.5px; color:#1f6b3a;">→ 보강 <b>${dl(r.makeup)}</b>${r.mkTime ? ' ' + r.mkTime : ''}</span> <button type="button" class="btn ghost sm" data-ae-edit="${r.date}" style="padding:2px 8px;">수정</button> <button type="button" class="btn ghost sm" data-ae-open="${r.date}" style="padding:2px 8px;">보강 추가</button>`
         : r.waived && attEdOpenMk !== r.date ? '<span style="font-size:12.5px; opacity:.7;">보강 안 함</span>'
-        : `<div style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; margin-top:2px; background:#FFF4EC; border:1px dashed #E7A27C; border-radius:8px;"><span style="font-size:12.5px; color:#B4532A; font-weight:700;">보강일</span><input type="date" class="ae-mk-date" data-for="${r.date}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><input type="time" class="ae-mk-time" data-for="${r.date}" value="${r.time ? r.time.slice(0,5) : ''}" step="1800" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><button type="button" class="btn sm teal" data-ae-mk="${r.date}" style="padding:3px 10px;">보강 저장</button></div>`) : ''}
+        : `<div style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; margin-top:2px; background:#FFF4EC; border:1px dashed #E7A27C; border-radius:8px;"><span style="font-size:12.5px; color:#B4532A; font-weight:700;">보강일</span><input type="date" class="ae-mk-date" data-for="${r.date}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><input type="time" class="ae-mk-time" data-for="${r.date}" value="${r.time ? r.time.slice(0,5) : ''}" step="1800" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><button type="button" class="btn sm teal" data-ae-mk="${r.date}" style="padding:3px 10px;">보강 저장</button><div class="ae-sug" data-for="${r.date}" style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:4px; align-items:center;">${(()=>{ const sl = suggestMakeupSlots(name, 6); return sl.length ? '<span style="font-size:12px; opacity:.75;">빈 시간</span>' + sl.map(x => { const dd = new Date(x.date + 'T00:00:00'); return `<span class="slot-chip" data-sug-d="${x.date}" data-sug-t="${minToHm(x.start)}">${dd.getMonth()+1}/${dd.getDate()}(${W[dd.getDay()]}) ${minToHm(x.start)}</span>`; }).join('') : '<span style="font-size:12px; opacity:.6;">정규 수업 시간대 중 2주 안에 빈 시간이 없어요</span>'; })()}</div></div>`) : ''}
       <div style="flex-basis:100%; display:flex; gap:6px; align-items:center;"><span style="font-size:12px; opacity:.7; flex:none;">특이사항</span><input type="text" class="ae-memo" data-for="${r.date}" value="${escapeHtml(r.memo)}" data-old="${escapeHtml(r.memo)}" placeholder="예: 지각 10분, 조퇴, 컨디션 안 좋음" style="flex:1; min-width:0; margin:0; padding:3px 8px; font-size:13px;${r.memo ? ' background:#FFFBE6; border-color:#E5C75A;' : ''}"></div>
     </div>`;
   }).join('');
@@ -7109,6 +7283,7 @@ function attendanceEditorHtml(name){
       <button type="button" class="btn ghost sm" id="aePrev" style="padding:2px 8px;">◀</button>
       <b>${+ym.slice(0,4)}년 ${+ym.slice(5)}월</b>
       <button type="button" class="btn ghost sm" id="aeNext" style="padding:2px 8px;">▶</button>
+      <button type="button" class="btn sm" id="aeReport" style="margin-left:auto; padding:2px 10px;">📨 ${+ym.slice(5)}월 리포트</button>
     </div>
     <p class="hint" style="margin:4px 0 0;">시간표에서 이 학생 수업 날짜를 주차별로 보여줘요. 출석·결석을 누르고, 결석한 날엔 보강일을, 필요하면 특이사항을 적으세요(쓰고 나면 바로 저장돼요).${noTT ? ' (시간표 불러오는 중…)' : ''}</p>
     ${list || '<p class="hint" style="margin:6px 0 0;">이 달에는 시간표 수업·출결 기록이 없어요</p>'}
@@ -7116,12 +7291,25 @@ function attendanceEditorHtml(name){
       <span style="font-size:12.5px;">다른 날짜</span><input type="date" id="aeNewDate" value="${today.slice(0,7) === ym ? today : ym + '-01'}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;">
       <button type="button" class="att-mini in" id="aeNewIn">출석</button><button type="button" class="att-mini out" id="aeNewOut">결석</button>
     </div>
+    <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px;">
+      <span style="font-size:12.5px;">시간표에 다르게 적힌 이름</span>
+      <input type="text" id="aeAlias" value="${escapeHtml(aliasesOf(name).join(', '))}" placeholder="예: 지효, 김지효B" style="flex:1; min-width:120px; margin:0; padding:3px 8px; font-size:13px;">
+      <button type="button" class="btn sm" id="aeAliasSave" style="padding:2px 10px;">저장</button>
+    </div>
   </div>`;
 }
 async function setStudentAttendance(name, date, status){
   const rows = attendanceRows(name, date.slice(0,7)), r = rows.find(x => x.date === date);
   busyStart(status === '결석' ? '결석으로 바꾸는 중' : '출석으로 바꾸는 중', 0);
   try{
+    if(r && r.makeupOnly){
+      // 보강 날: 결석 기록을 새로 만들지 않고 출결만 (보강 결석이면 원래 결석이 다시 '보강 남음'으로)
+      await attSetDate(name, date, status);
+      toast(status === '결석' ? `${date} 보강에 안 왔어요 · 원래 결석이 다시 '보강 남은 결석'으로 돌아가요` : `${date} 보강 출석으로 저장했어요`);
+      await loadData();
+      openManageDetail(name);
+      return;
+    }
     if(status === '결석'){
       if(!r || !r.absRecs.length){
         const res = await apiPost('addRecord', { studentName:name, absentDate:date, kind:'schedule' });
@@ -7151,6 +7339,23 @@ function bindAttendanceEditor(box, name){
   if(pv) pv.onclick = ()=>{ attEdMonth = ymAdd(attEdMonth, -1); renderStudentHistory(name, true); };
   if(nx) nx.onclick = ()=>{ attEdMonth = ymAdd(attEdMonth, 1); renderStudentHistory(name, true); };
   if(!timetableData && CONFIG.timetableSheetId && !box.dataset.ttWait){ box.dataset.ttWait = '1'; ensureTimetableLoaded().then(()=>{ if(timetableData) renderStudentHistory(name, true); }); }
+  box.querySelectorAll('[data-sug-d]').forEach(c => c.addEventListener('click', ()=>{
+    const wrap = c.closest('.ae-sug'), ad = wrap.dataset.for;
+    box.querySelector(`.ae-mk-date[data-for="${ad}"]`).value = c.dataset.sugD;
+    box.querySelector(`.ae-mk-time[data-for="${ad}"]`).value = c.dataset.sugT;
+    wrap.querySelectorAll('.slot-chip').forEach(x => x.style.outline = '');
+    c.style.outline = '2px solid var(--teal,#0f766e)';
+  }));
+  const als = document.getElementById('aeAliasSave');
+  if(als) als.onclick = async ()=>{
+    const list = document.getElementById('aeAlias').value.split(/[,，\s]+/).filter(Boolean);
+    if(!(await saveAliasesFor(name, list))) return;
+    ttClassesCache = null;
+    toast(list.length ? `시간표에서 "${list.join(', ')}"도 ${name}(으)로 알아볼게요` : '다른 이름을 지웠어요');
+    renderStudentHistory(name, true);
+  };
+  const rpb = document.getElementById('aeReport');
+  if(rpb) rpb.onclick = ()=> openMonthlyReport(name, attEdMonth);
   box.querySelectorAll('.ae-memo').forEach(inp => {
     const save = ()=>{ if(inp.value.trim() === inp.dataset.old) return; inp.dataset.old = inp.value.trim(); inp.style.background = inp.value.trim() ? '#FFFBE6' : ''; attSaveMemo(name, inp.dataset.for, inp.value); };
     inp.addEventListener('change', save);

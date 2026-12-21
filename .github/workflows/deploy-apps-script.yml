@@ -1,0 +1,39 @@
+# server/Code.gs 가 바뀌어 main 에 올라오면 구글 앱스크립트에 자동으로 올리고 "새 버전"으로 배포합니다.
+# 처음 한 번: 저장소 Settings → Secrets → Actions 에 CLASPRC_JSON (clasp 로그인 정보) 을 넣어야 동작합니다.
+name: Deploy Apps Script
+on:
+  push:
+    branches: [main]
+    paths: ['server/Code.gs']
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SCRIPT_ID: 1vNQ3aX47P21GcMyCwvhGlvSj-aESrV0oWUUE3ldqWINlNOfQc7H2ooHj
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check secret
+        id: chk
+        run: |
+          if [ -z "${{ secrets.CLASPRC_JSON }}" ]; then echo "CLASPRC_JSON 비밀값이 없어 건너뜁니다"; echo "skip=1" >> $GITHUB_OUTPUT; fi
+      - uses: actions/setup-node@v4
+        if: steps.chk.outputs.skip != '1'
+        with: { node-version: '20' }
+      - name: Push and deploy
+        if: steps.chk.outputs.skip != '1'
+        run: |
+          npm i -g @google/clasp@2.4.2
+          echo '${{ secrets.CLASPRC_JSON }}' > ~/.clasprc.json
+          mkdir -p /tmp/gas && cd /tmp/gas
+          echo "{\"scriptId\":\"$SCRIPT_ID\",\"rootDir\":\".\"}" > .clasp.json
+          clasp pull
+          ls
+          # 원래 파일 이름(Code.js / Code.gs) 그대로 덮어쓰기
+          f=$(ls Code.* | head -1); cp "$GITHUB_WORKSPACE/server/Code.gs" "$f"
+          clasp push --force
+          VER=$(grep -o "SERVER_VERSION = '[^']*'" "$GITHUB_WORKSPACE/server/Code.gs" | cut -d"'" -f2)
+          # 웹앱 배포(@HEAD 아닌 것) 하나를 찾아 새 버전으로 업데이트 → 웹앱 주소는 그대로
+          DEP=$(clasp deployments | grep -v '@HEAD' | grep -o 'AKfy[A-Za-z0-9_-]*' | head -1)
+          echo "deployment: $DEP"
+          clasp deploy -i "$DEP" -d "auto $VER ${GITHUB_SHA::7}"

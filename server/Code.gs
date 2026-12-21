@@ -200,7 +200,7 @@ function doPost(e) {
 }
 
 // ================= 버전 · 비밀번호 · 설정 =================
-const SERVER_VERSION = '2026-12-23';
+const SERVER_VERSION = '2026-12-24';
 function getAppPw() { return PropertiesService.getScriptProperties().getProperty('APP_PASSWORD') || ''; }
 function checkAuth(p) {
   const pw = getAppPw();
@@ -236,7 +236,7 @@ function 비밀번호초기화() {
   Logger.log('비밀번호를 초기화했습니다. 앱에서 새로 입력하는 비밀번호가 서버 비밀번호가 됩니다.');
 }
 
-const SETTING_KEYS = ['timetableSheetId', 'ttTeacherName', 'ttExcludeWords', 'noticeTemplates', 'academyHolidays'];
+const SETTING_KEYS = ['timetableSheetId', 'ttTeacherName', 'ttExcludeWords', 'noticeTemplates', 'academyHolidays', 'studentAliases'];
 function getSettings(ss) {
   const sh = ss.getSheetByName('설정');
   if (!sh || sh.getLastRow() < 2) return {};

@@ -200,7 +200,7 @@ function doPost(e) {
 }
 
 // ================= 버전 · 비밀번호 · 설정 =================
-const SERVER_VERSION = '2026-12-20';
+const SERVER_VERSION = '2026-12-21';
 function getAppPw() { return PropertiesService.getScriptProperties().getProperty('APP_PASSWORD') || ''; }
 function checkAuth(p) {
   const pw = getAppPw();
@@ -449,7 +449,7 @@ function getAllData(allRecords) {
   let records = [];
   let skippedOld = 0;
   // 기본은 최근 180일 기록만 (결석·보강 날짜가 최근이거나 앞으로인 기록은 포함) — 기록이 쌓여도 빠르게
-  const cutoff = Utilities.formatDate(new Date(Date.now() - 180 * 24 * 3600 * 1000), getTZ(), 'yyyy-MM-dd');
+  const cutoff = Utilities.formatDate(new Date(Date.now() - 200 * 24 * 3600 * 1000), getTZ(), 'yyyy-MM-dd');
   const recordSheet = ss.getSheetByName('수업기록');
   if (recordSheet) {
     const data = recordSheet.getDataRange().getValues();
@@ -1467,13 +1467,60 @@ function 주간백업끄기() {
 // 결석·보강이 적힌 줄은 보강 남음 계산이 틀어지지 않도록 RECORD_ABSENCE_KEEP_DAYS일 동안은 남깁니다.
 const RECORD_KEEP_DAYS = 30;          // 자동 정리: 30일 지난 기록
 const RECORD_ABSENCE_KEEP_DAYS = 60;  // 결석·보강 기록은 60일까지 남김
+// 기록은 계절(12~2월 / 3~5월 / 6~8월 / 9~11월) 단위로 지금 계절 + 바로 전 계절까지 남김
+// 예: 12월이면 9월 1일부터 남김, 3월이면 12월 1일부터 남김
+function seasonKeepFrom_() {
+  const now = new Date();
+  let y = Number(Utilities.formatDate(now, getTZ(), 'yyyy')), m = Number(Utilities.formatDate(now, getTZ(), 'M'));
+  let start = m === 12 ? 12 : m <= 2 ? 12 : m <= 5 ? 3 : m <= 8 ? 6 : 9;   // 지금 계절 시작 달
+  let sy = (m <= 2) ? y - 1 : y;
+  let pm = start - 3, py = sy;                                              // 바로 전 계절 시작 달
+  if (pm <= 0) { pm += 12; py -= 1; }
+  return py + '-' + ('0' + pm).slice(-2) + '-01';
+}
+function seasonKeepDays_() {
+  const from = new Date(seasonKeepFrom_() + 'T00:00:00+09:00');
+  return Math.max(RECORD_KEEP_DAYS, Math.ceil((Date.now() - from.getTime()) / 86400000));
+}
+// 보관 시트로 옮겨졌던 기록 중 남길 기간 안의 것은 수업기록으로 되돌림 (기간이 바뀔 때 한 번)
+function restoreArchivedSince_(fromDate) {
+  const ss = getSS();
+  const ar = ss.getSheetByName('수업기록 보관'), sh = ss.getSheetByName('수업기록');
+  if (!ar || !sh || ar.getLastRow() < 2) return 0;
+  const adata = ar.getDataRange().getValues(), ah = adata[0];
+  const iW = ah.indexOf('작성일시'); if (iW === -1) return 0;
+  const sHead = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+  ah.forEach(h => { if (h && sHead.indexOf(h) === -1) { sh.getRange(1, sHead.length + 1).setValue(h); sHead.push(h); } });
+  const back = [], stay = [];
+  for (let i = 1; i < adata.length; i++) {
+    const r = adata[i];
+    if (r.every(v => v === '' || v === null)) continue;
+    (toDateStr(r[iW]) >= fromDate ? back : stay).push(r);
+  }
+  if (!back.length) return 0;
+  const rows = back.map(r => sHead.map(h => { const k = ah.indexOf(h); return k === -1 ? '' : r[k]; }));
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, sHead.length).setValues(rows);
+  const lastRow = ar.getLastRow(), lastCol = ar.getLastColumn();
+  ar.getRange(2, 1, lastRow - 1, lastCol).clearContent();
+  if (stay.length) ar.getRange(2, 1, stay.length, lastCol).setValues(stay.map(r => { const x = r.slice(0, lastCol); while (x.length < lastCol) x.push(''); return x; }));
+  if (lastRow - 1 > stay.length) ar.deleteRows(stay.length + 2, lastRow - 1 - stay.length);
+  return back.length;
+}
 function autoPurgeRecords() {
   try {
     const props = PropertiesService.getScriptProperties();
+    const from = seasonKeepFrom_();
+    if (props.getProperty('RESTORED_FROM') !== from) {
+      const lock = LockService.getScriptLock();
+      if (lock.tryLock(20000)) {
+        try { if (props.getProperty('RESTORED_FROM') !== from) { restoreArchivedSince_(from); props.setProperty('RESTORED_FROM', from); } }
+        finally { lock.releaseLock(); }
+      }
+    }
     const today = formatDate(new Date());
     if (props.getProperty('LAST_RECORD_PURGE') === today) return;
     props.setProperty('LAST_RECORD_PURGE', today);
-    purgeOldRecords(RECORD_KEEP_DAYS, RECORD_ABSENCE_KEEP_DAYS);
+    purgeOldRecords(seasonKeepDays_(), Math.max(RECORD_ABSENCE_KEEP_DAYS, seasonKeepDays_()));
   } catch (e) {}
 }
 function purgeOldRecords(keepDays, absenceKeepDays) {

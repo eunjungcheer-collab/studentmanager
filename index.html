@@ -6924,7 +6924,7 @@ function monthlyAttendanceHtml(name){
   return `<div style="margin-top:6px;"><b>📅 월별 출결</b>${canAttSheet() ? '' : ' <span style="font-size:11.5px; opacity:.7;">(서버 새 버전 배포 후 출석이 정확히 쌓여요)</span>'}<div style="display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin-top:3px; font-size:13px;">${keys.map(k => `<span>${+k.slice(5)}월</span><span>출석 <b>${m[k].출석.size}</b> · 결석 <b style="color:${m[k].결석.size ? '#c0392b' : 'inherit'};">${m[k].결석.size}</b> · 보강 <b>${m[k].보강.size}</b></span>`).join('')}</div></div>`;
 }
 // ---------------- 학생 상세: 날짜별 출결 입력·수정 + 결석일의 보강일 채우기 ----------------
-var attEdMonth = '', attEdOpenMk = '';
+var attEdMonth = '', attEdOpenMk = '', attEdEditMk = '';
 function ymAdd(ym, d){ const [y,m] = ym.split('-').map(Number); const x = new Date(y, m-1+d, 1); return x.getFullYear() + '-' + String(x.getMonth()+1).padStart(2,'0'); }
 // 시간표에서 이 학생 수업이 있는 날 (그 달)
 function studentClassDates(name, ym){
@@ -6959,7 +6959,9 @@ function attendanceRows(name, ym){
   return [...dates].filter(d => d && d.slice(0,7) === ym).sort().map(d => {
     const lesson = recs.some(r => recDate(r) === d && !isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제']));
     const status = absRec[d] ? '결석' : (att[d] || (lesson ? '출석' : ''));
-    return { date:d, time: cls[d] || '', planned: !!cls[d], status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkDays.has(d), memo: attMemoOf(name, d) };
+    const mkRec = mkOf[d] ? recs.find(r => toDateInputValue(r['보강일자']) === mkOf[d]) : null;
+    return { date:d, time: cls[d] || '', planned: !!cls[d], status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkDays.has(d), memo: attMemoOf(name, d), mkRec,
+      mkTime: mkRec && mkRec['보강시간'] ? fmtDT(mkRec['보강시간']).slice(-5) : '' };
   });
 }
 function attendanceEditorHtml(name){
@@ -6980,7 +6982,8 @@ function attendanceEditorHtml(name){
       <b style="min-width:70px;">${dl(r.date)}</b>${r.time ? `<span style="font-size:12px; opacity:.7;">${r.time}</span>` : (r.isMakeupDay ? '<span style="font-size:12px; color:#1f6b3a;">보강일</span>' : '')}
       <button type="button" class="att-mini in" data-ae="${r.date}" data-st="출석" style="${r.status==='출석'?'outline:2px solid #2e8b57; ':'opacity:.55; '}">출석</button>
       <button type="button" class="att-mini out" data-ae="${r.date}" data-st="결석" style="${r.status==='결석'?'outline:2px solid #c0392b; ':'opacity:.55; '}">결석</button>${stTxt}
-      ${r.status === '결석' ? (r.makeup && attEdOpenMk !== r.date ? `<span style="font-size:12.5px; color:#1f6b3a;">→ 보강 <b>${dl(r.makeup)}</b></span> <button type="button" class="btn ghost sm" data-ae-open="${r.date}" style="padding:2px 8px;">보강 추가</button>`
+      ${r.status === '결석' && r.makeup && attEdEditMk === r.date ? `<div style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; margin-top:2px; background:#EEF7F0; border:1px dashed #8FCB9F; border-radius:8px;"><span style="font-size:12.5px; color:#1f6b3a; font-weight:700;">보강일 수정</span><input type="date" class="ae-mke-date" value="${r.makeup}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><input type="time" class="ae-mke-time" value="${r.mkTime}" step="1800" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><button type="button" class="btn sm teal" data-ae-mke-save="${r.date}" style="padding:3px 10px;">수정 저장</button><button type="button" class="btn ghost sm" data-ae-mke-del="${r.date}" style="padding:3px 8px; color:var(--coral); border-color:var(--coral);">보강 지우기</button><button type="button" class="btn ghost sm" data-ae-mke-cancel="1" style="padding:3px 8px;">닫기</button></div>`
+      : r.status === '결석' ? (r.makeup && attEdOpenMk !== r.date ? `<span style="font-size:12.5px; color:#1f6b3a;">→ 보강 <b>${dl(r.makeup)}</b>${r.mkTime ? ' ' + r.mkTime : ''}</span> <button type="button" class="btn ghost sm" data-ae-edit="${r.date}" style="padding:2px 8px;">수정</button> <button type="button" class="btn ghost sm" data-ae-open="${r.date}" style="padding:2px 8px;">보강 추가</button>`
         : r.waived && attEdOpenMk !== r.date ? '<span style="font-size:12.5px; opacity:.7;">보강 안 함</span>'
         : `<div style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; margin-top:2px; background:#FFF4EC; border:1px dashed #E7A27C; border-radius:8px;"><span style="font-size:12.5px; color:#B4532A; font-weight:700;">보강일</span><input type="date" class="ae-mk-date" data-for="${r.date}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><input type="time" class="ae-mk-time" data-for="${r.date}" value="${r.time ? r.time.slice(0,5) : ''}" step="1800" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><button type="button" class="btn sm teal" data-ae-mk="${r.date}" style="padding:3px 10px;">보강 저장</button></div>`) : ''}
       <div style="flex-basis:100%; display:flex; gap:6px; align-items:center;"><span style="font-size:12px; opacity:.7; flex:none;">특이사항</span><input type="text" class="ae-memo" data-for="${r.date}" value="${escapeHtml(r.memo)}" data-old="${escapeHtml(r.memo)}" placeholder="예: 지각 10분, 조퇴, 컨디션 안 좋음" style="flex:1; min-width:0; margin:0; padding:3px 8px; font-size:13px;${r.memo ? ' background:#FFFBE6; border-color:#E5C75A;' : ''}"></div>
@@ -7041,6 +7044,42 @@ function bindAttendanceEditor(box, name){
     inp.addEventListener('change', save);
     inp.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); inp.blur(); } });
   });
+  box.querySelectorAll('[data-ae-edit]').forEach(b => b.addEventListener('click', ()=>{ attEdEditMk = b.dataset.aeEdit; attEdOpenMk = ''; renderStudentHistory(name, true); }));
+  box.querySelectorAll('[data-ae-mke-cancel]').forEach(b => b.addEventListener('click', ()=>{ attEdEditMk = ''; renderStudentHistory(name, true); }));
+  const mkRecOf = ad => { const r = attendanceRows(name, ad.slice(0,7)).find(x => x.date === ad); return r && r.mkRec; };
+  box.querySelectorAll('[data-ae-mke-save]').forEach(b => b.addEventListener('click', async ()=>{
+    const rec = mkRecOf(b.dataset.aeMkeSave);
+    if(!rec){ toast('보강 기록을 찾지 못했어요'); return; }
+    const wrap = b.parentElement, md = wrap.querySelector('.ae-mke-date').value, mt = wrap.querySelector('.ae-mke-time').value;
+    if(!md){ toast('보강 날짜를 골라 주세요'); return; }
+    let end = '';
+    if(mt){ const [h,m] = mt.split(':').map(Number); const e = h*60 + m + 60; end = String(Math.floor(e/60)).padStart(2,'0') + ':' + String(e%60).padStart(2,'0'); }
+    busyStart('보강 날짜 고치는 중', 0);
+    try{
+      const res = await updateRecordFieldsApi(rec, { makeupDate:md, makeupTime:mt, makeupEndTime:end });
+      if(!res) return;
+      attEdEditMk = '';
+      toast(`보강을 ${md}${mt ? ' ' + mt : ''}로 고쳤어요` + (typeof res === 'object' ? calNote(res) : ''));
+      await loadData();
+      openManageDetail(name);
+    } finally { busyEnd(); }
+  }));
+  box.querySelectorAll('[data-ae-mke-del]').forEach(b => b.addEventListener('click', async ()=>{
+    const rec = mkRecOf(b.dataset.aeMkeDel);
+    if(!rec){ toast('보강 기록을 찾지 못했어요'); return; }
+    if(!confirm(`${toDateInputValue(rec['보강일자'])} 보강을 지울까요?`)) return;
+    busyStart('보강 지우는 중', 0);
+    try{
+      if(isScheduleOnly(rec) && !toDateInputValue(rec['결석일자'])){
+        const res = await apiPost('deleteRecord', { rowNum: rec._rowNum, studentName: rec['학생이름'] });
+        if(res.error){ toast(res.error); return; }
+      } else if(!(await updateRecordFieldsApi(rec, { makeupDate:'', makeupTime:'', makeupEndTime:'', makeupClassTime:'', makeupClassEndTime:'' }))) return;
+      attEdEditMk = ''; attEdOpenMk = b.dataset.aeMkeDel;
+      toast('보강을 지웠어요');
+      await loadData();
+      openManageDetail(name);
+    } finally { busyEnd(); }
+  }));
   box.querySelectorAll('[data-ae-open]').forEach(b => b.addEventListener('click', ()=>{ attEdOpenMk = b.dataset.aeOpen; renderStudentHistory(name, true); }));
   if(attEdOpenMk){ const di = box.querySelector(`.ae-mk-date[data-for="${attEdOpenMk}"]`); if(di){ di.scrollIntoView({ block:'center' }); } }
   box.querySelectorAll('[data-ae-mk]').forEach(b => b.addEventListener('click', async ()=>{

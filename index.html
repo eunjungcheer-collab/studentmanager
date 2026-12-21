@@ -6574,6 +6574,11 @@ function attendedToday(){
   (DATA.attendance || []).forEach(x => { if(x.date === t && x.status === '출석' && !a.includes(x.name)) a.push(x.name); });
   return a;
 }
+function attSetDate(name, t, status){
+  DATA.attendance = (DATA.attendance || []).filter(x => !(x.date === t && x.name === name));
+  if(status) DATA.attendance.push({ date:t, name, status });
+  if(canAttSheet()) return apiPost('setAttendance', { date:t, name, status: status || '' }).catch(()=>{});
+}
 function attSet(name, status){
   const t = todayStr();
   DATA.attendance = (DATA.attendance || []).filter(x => !(x.date === t && x.name === name));
@@ -6898,6 +6903,131 @@ function monthlyAttendanceHtml(name){
   if(!keys.length) return '';
   return `<div style="margin-top:6px;"><b>📅 월별 출결</b>${canAttSheet() ? '' : ' <span style="font-size:11.5px; opacity:.7;">(서버 새 버전 배포 후 출석이 정확히 쌓여요)</span>'}<div style="display:grid; grid-template-columns:auto 1fr; gap:2px 10px; margin-top:3px; font-size:13px;">${keys.map(k => `<span>${+k.slice(5)}월</span><span>출석 <b>${m[k].출석.size}</b> · 결석 <b style="color:${m[k].결석.size ? '#c0392b' : 'inherit'};">${m[k].결석.size}</b> · 보강 <b>${m[k].보강.size}</b></span>`).join('')}</div></div>`;
 }
+// ---------------- 학생 상세: 날짜별 출결 입력·수정 + 결석일의 보강일 채우기 ----------------
+var attEdMonth = '';
+function ymAdd(ym, d){ const [y,m] = ym.split('-').map(Number); const x = new Date(y, m-1+d, 1); return x.getFullYear() + '-' + String(x.getMonth()+1).padStart(2,'0'); }
+// 시간표에서 이 학생 수업이 있는 날 (그 달)
+function studentClassDates(name, ym){
+  const out = {};
+  if(!timetableData && !(DATA.ttAdds||[]).length) return out;
+  const [y,m] = ym.split('-').map(Number), last = new Date(y, m, 0).getDate();
+  for(let d = 1; d <= last; d++){
+    const k = ym + '-' + String(d).padStart(2,'0');
+    let items = [];
+    try{ items = getDaySchedule(k) || []; }catch(e){ items = []; }
+    const hit = items.find(it => (it.kind === 'class') && namesInLabel(it.label).names.includes(name));
+    if(hit) out[k] = minToHm(hit.start) + (hit.end ? '~' + minToHm(hit.end) : '');
+  }
+  return out;
+}
+function attendanceRows(name, ym){
+  const recs = (DATA.records || []).filter(r => r['학생이름'] === name);
+  const absRec = {};
+  recs.forEach(r => { const a = toDateInputValue(r['결석일자']); if(a) (absRec[a] = absRec[a] || []).push(r); });
+  const st = makeupStatus(name);
+  const mkOf = {};
+  st.pairs.forEach(p => p.absents.forEach(a => { mkOf[a] = p.makeup; }));
+  const mkDays = new Set(st.makeups);
+  const cls = studentClassDates(name, ym);
+  const dates = new Set(Object.keys(cls));
+  Object.keys(absRec).forEach(d => dates.add(d));
+  (DATA.attendance || []).forEach(x => { if(x.name === name) dates.add(x.date); });
+  recs.forEach(r => { if(!isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제'])) dates.add(recDate(r)); });
+  const att = {};
+  (DATA.attendance || []).forEach(x => { if(x.name === name) att[x.date] = x.status; });
+  return [...dates].filter(d => d && d.slice(0,7) === ym).sort().map(d => {
+    const lesson = recs.some(r => recDate(r) === d && !isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제']));
+    const status = absRec[d] ? '결석' : (att[d] || (lesson ? '출석' : ''));
+    return { date:d, time: cls[d] || '', planned: !!cls[d], status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkDays.has(d) };
+  });
+}
+function attendanceEditorHtml(name){
+  if(!attEdMonth) attEdMonth = todayStr().slice(0,7);
+  const ym = attEdMonth, rows = attendanceRows(name, ym), today = todayStr();
+  const W = ['일','월','화','수','목','금','토'], WK = ['첫째','둘째','셋째','넷째','다섯째','여섯째'];
+  const dl = d => { const x = new Date(d + 'T00:00:00'); return `${x.getMonth()+1}/${x.getDate()}(${W[x.getDay()]})`; };
+  const first = new Date(ym + '-01T00:00:00'), off = first.getDay();
+  const wkOf = d => Math.floor((off + (+d.slice(8)) - 1) / 7);
+  let lastWk = -1;
+  const list = rows.map(r => {
+    const wk = wkOf(r.date);
+    const head = wk !== lastWk ? `<div style="margin-top:8px; font-size:12.5px; font-weight:700; color:var(--teal,#0f766e);">${WK[wk]} 주</div>` : '';
+    lastWk = wk;
+    const future = r.date > today;
+    const stTxt = r.status ? '' : (future ? '<span style="font-size:12px; opacity:.6;">예정</span>' : '<span style="font-size:12px; color:#B4532A;">미입력</span>');
+    return head + `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:5px 0; border-top:1px solid var(--line,#e6eaf0);">
+      <b style="min-width:70px;">${dl(r.date)}</b>${r.time ? `<span style="font-size:12px; opacity:.7;">${r.time}</span>` : (r.isMakeupDay ? '<span style="font-size:12px; color:#1f6b3a;">보강일</span>' : '')}
+      <button type="button" class="att-mini in" data-ae="${r.date}" data-st="출석" style="${r.status==='출석'?'outline:2px solid #2e8b57; ':'opacity:.55; '}">출석</button>
+      <button type="button" class="att-mini out" data-ae="${r.date}" data-st="결석" style="${r.status==='결석'?'outline:2px solid #c0392b; ':'opacity:.55; '}">결석</button>${stTxt}
+      ${r.status === '결석' ? (r.makeup ? `<span style="font-size:12.5px; color:#1f6b3a;">→ 보강 <b>${dl(r.makeup)}</b></span>`
+        : r.waived ? '<span style="font-size:12.5px; opacity:.7;">보강 안 함</span>'
+        : `<span style="font-size:12.5px; color:#B4532A;">보강</span><input type="date" class="ae-mk-date" data-for="${r.date}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><input type="time" class="ae-mk-time" data-for="${r.date}" step="1800" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><button type="button" class="btn sm teal" data-ae-mk="${r.date}" style="padding:3px 10px;">보강 저장</button>`) : ''}
+    </div>`;
+  }).join('');
+  const noTT = !timetableData && CONFIG.timetableSheetId;
+  return `<div class="hist-sum" style="margin-top:8px;">
+    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+      <b>📅 날짜별 출결</b>
+      <button type="button" class="btn ghost sm" id="aePrev" style="padding:2px 8px;">◀</button>
+      <b>${+ym.slice(0,4)}년 ${+ym.slice(5)}월</b>
+      <button type="button" class="btn ghost sm" id="aeNext" style="padding:2px 8px;">▶</button>
+    </div>
+    <p class="hint" style="margin:4px 0 0;">시간표에서 이 학생 수업 날짜를 주차별로 보여줘요. 출석·결석을 누르고, 결석한 날엔 보강일을 넣으세요.${noTT ? ' (시간표 불러오는 중…)' : ''}</p>
+    ${list || '<p class="hint" style="margin:6px 0 0;">이 달에는 시간표 수업·출결 기록이 없어요</p>'}
+    <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px;">
+      <span style="font-size:12.5px;">다른 날짜</span><input type="date" id="aeNewDate" value="${today.slice(0,7) === ym ? today : ym + '-01'}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;">
+      <button type="button" class="att-mini in" id="aeNewIn">출석</button><button type="button" class="att-mini out" id="aeNewOut">결석</button>
+    </div>
+  </div>`;
+}
+async function setStudentAttendance(name, date, status){
+  const rows = attendanceRows(name, date.slice(0,7)), r = rows.find(x => x.date === date);
+  busyStart(status === '결석' ? '결석으로 바꾸는 중' : '출석으로 바꾸는 중', 0);
+  try{
+    if(status === '결석'){
+      if(!r || !r.absRecs.length){
+        const res = await apiPost('addRecord', { studentName:name, absentDate:date, kind:'schedule' });
+        if(res.error){ toast(res.error); return; }
+      }
+    } else if(r && r.absRecs.length){
+      if(r.makeup && !confirm(`${date} 결석에는 보강(${r.makeup})이 잡혀 있어요. 출석으로 바꿀까요? (보강 기록은 남아요)`)) return;
+      for(const rec of r.absRecs){
+        if(isScheduleOnly(rec) && !toDateInputValue(rec['보강일자'])) await apiPost('deleteRecord', { rowNum: rec._rowNum, studentName: rec['학생이름'] });
+        else await updateRecordFieldsApi(rec, { absentDate:'', absentTime:'', absentEndTime:'' });
+      }
+    }
+    await attSetDate(name, date, status);
+    toast(`${date} ${status}으로 저장했어요`);
+    await loadData();
+    openManageDetail(name);
+  } finally { busyEnd(); }
+}
+function bindAttendanceEditor(box, name){
+  box.querySelectorAll('[data-ae]').forEach(b => b.addEventListener('click', ()=> setStudentAttendance(name, b.dataset.ae, b.dataset.st)));
+  const nd = () => document.getElementById('aeNewDate').value;
+  const bi = document.getElementById('aeNewIn'), bo = document.getElementById('aeNewOut');
+  if(bi) bi.onclick = ()=>{ if(nd()) setStudentAttendance(name, nd(), '출석'); };
+  if(bo) bo.onclick = ()=>{ if(nd()) setStudentAttendance(name, nd(), '결석'); };
+  const pv = document.getElementById('aePrev'), nx = document.getElementById('aeNext');
+  if(pv) pv.onclick = ()=>{ attEdMonth = ymAdd(attEdMonth, -1); renderStudentHistory(name, true); };
+  if(nx) nx.onclick = ()=>{ attEdMonth = ymAdd(attEdMonth, 1); renderStudentHistory(name, true); };
+  if(!timetableData && CONFIG.timetableSheetId && !box.dataset.ttWait){ box.dataset.ttWait = '1'; ensureTimetableLoaded().then(()=>{ if(timetableData) renderStudentHistory(name, true); }); }
+  box.querySelectorAll('[data-ae-mk]').forEach(b => b.addEventListener('click', async ()=>{
+    const ad = b.dataset.aeMk;
+    const md = box.querySelector(`.ae-mk-date[data-for="${ad}"]`).value, mt = box.querySelector(`.ae-mk-time[data-for="${ad}"]`).value;
+    if(!md){ toast('보강 날짜를 골라 주세요'); return; }
+    let end = '';
+    if(mt){ const [h,m] = mt.split(':').map(Number); const e = h*60 + m + 60; end = String(Math.floor(e/60)).padStart(2,'0') + ':' + String(e%60).padStart(2,'0'); }
+    busyStart('보강 저장하는 중', 0);
+    try{
+      const res = await apiPost('addRecord', { studentName:name, makeupDate:md, makeupTime:mt, makeupEndTime:end, makeupTargets:ad, kind:'schedule' });
+      if(res.error){ toast(res.error); return; }
+      toast(`${ad} 결석의 보강을 ${md}${mt ? ' ' + mt : ''}로 잡았어요` + calNote(res));
+      await loadData();
+      openManageDetail(name);
+    } finally { busyEnd(); }
+  }));
+}
 function renderStudentHistory(name, keep){
   if(!keep){ histFilter = 'all'; histShow = 10; }
   const box = document.getElementById('md_records');
@@ -6937,8 +7067,9 @@ function renderStudentHistory(name, keep){
           <button class="btn sm" data-del-record="${idx}" style="flex:none; color:var(--coral); border-color:var(--coral);">삭제</button>
         </div>
       </div>`).join('');
-  box.innerHTML = sum + filt + (shown.length ? rows : '<p class="hint">해당하는 기록이 없습니다</p>') +
+  box.innerHTML = sum + attendanceEditorHtml(name) + filt + (shown.length ? rows : '<p class="hint">해당하는 기록이 없습니다</p>') +
     (shown.length > histShow ? `<button class="btn ghost sm" id="histMore" style="margin-top:6px;">더 보기 (${shown.length - histShow}개 더)</button>` : '');
+  bindAttendanceEditor(box, name);
   box.querySelectorAll('[data-hf]').forEach(b=>b.addEventListener('click', ()=>{ histFilter = b.dataset.hf; histShow = 10; renderStudentHistory(name, true); }));
   const more = document.getElementById('histMore');
   if(more) more.onclick = ()=>{ histShow += 20; renderStudentHistory(name, true); };

@@ -200,7 +200,7 @@ function doPost(e) {
 }
 
 // ================= 버전 · 비밀번호 · 설정 =================
-const SERVER_VERSION = '2026-12-21';
+const SERVER_VERSION = '2026-12-22';
 function getAppPw() { return PropertiesService.getScriptProperties().getProperty('APP_PASSWORD') || ''; }
 function checkAuth(p) {
   const pw = getAppPw();
@@ -310,7 +310,8 @@ function getCurriSheet(ss) {
 // ---- 출결: 「출결」 시트 [날짜, 학생, 상태(출석/결석), 작성일시] — 수업기록처럼 정리되지 않고 계속 쌓임 ----
 function getAttSheet_(ss) {
   let sh = ss.getSheetByName('출결');
-  if (!sh) { sh = ss.insertSheet('출결'); sh.getRange(1, 1, 1, 4).setValues([['날짜', '학생', '상태', '작성일시']]); }
+  if (!sh) { sh = ss.insertSheet('출결'); sh.getRange(1, 1, 1, 5).setValues([['날짜', '학생', '상태', '작성일시', '특이사항']]); }
+  else if (String(sh.getRange(1, 5).getValue() || '').trim() !== '특이사항') sh.getRange(1, 5).setValue('특이사항');
   return sh;
 }
 function setAttendance(p) {
@@ -319,12 +320,19 @@ function setAttendance(p) {
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
   try {
     const sh = getAttSheet_(getSS());
-    const data = sh.getDataRange().getValues();
+    const data = sh.getRange(1, 1, sh.getLastRow(), 5).getValues();
+    let memo = p.memo !== undefined ? String(p.memo || '').trim() : '';
+    let oldStatus = '';
     for (let i = data.length - 1; i >= 1; i--) {
-      if (toDateStr(data[i][0]) === date && String(data[i][1]).trim() === name) sh.deleteRow(i + 1);
+      if (toDateStr(data[i][0]) === date && String(data[i][1]).trim() === name) {
+        if (p.memo === undefined && !memo) memo = String(data[i][4] || '').trim();
+        if (!oldStatus) oldStatus = String(data[i][2] || '').trim();
+        sh.deleteRow(i + 1);
+      }
     }
-    if (status === '출석' || status === '결석') {
-      sh.appendRow([date, name, status, Utilities.formatDate(new Date(), getTZ(), 'yyyy-MM-dd HH:mm:ss')]);
+    const st = p.status !== undefined ? status : oldStatus;   // 특이사항만 바꿀 때는 상태 유지
+    if (st === '출석' || st === '결석' || memo) {
+      sh.appendRow([date, name, (st === '출석' || st === '결석') ? st : '', Utilities.formatDate(new Date(), getTZ(), 'yyyy-MM-dd HH:mm:ss'), memo]);
       sh.getRange(sh.getLastRow(), 1).setNumberFormat('@').setValue(date);
     }
     return { result: 'success' };
@@ -335,7 +343,7 @@ function getAttendance_(ss, sinceDays) {
   if (!sh || sh.getLastRow() < 2) return [];
   const since = formatDate(new Date(Date.now() - sinceDays * 86400000));
   return sh.getDataRange().getValues().slice(1)
-    .map(r => ({ date: toDateStr(r[0]), name: String(r[1] || '').trim(), status: String(r[2] || '').trim() }))
+    .map(r => ({ date: toDateStr(r[0]), name: String(r[1] || '').trim(), status: String(r[2] || '').trim(), memo: String(r[4] || '').trim() }))
     .filter(x => x.date && x.name && x.date >= since);
 }
 

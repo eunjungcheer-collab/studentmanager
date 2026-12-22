@@ -5689,7 +5689,11 @@ document.getElementById('ns_save').addEventListener('click', async ()=>{
 // 학생별 결석·보강을 날짜순으로 짝지음 (보강 하나 = 그 전의 가장 오래된 결석 하나)
 function makeupStatus(name){
   const recs = (DATA.records || []).filter(r => r['학생이름'] === name);
-  const abs = Array.from(new Set(recs.map(r => toDateInputValue(r['결석일자'])).filter(Boolean))).sort();
+  const absRecD = recs.map(r => toDateInputValue(r['결석일자'])).filter(Boolean);
+  const mkDates = new Set(recs.map(r => toDateInputValue(r['보강일자'])).filter(Boolean));
+  // 「출결」 시트에만 결석으로 적힌 날(보강 날 제외)도 결석으로 셈 → 보강 남은 결석에 빠지지 않게
+  const sheetAbs = (DATA.attendance || []).filter(x => x.name === name && x.status === '결석' && !mkDates.has(x.date)).map(x => x.date);
+  const abs = Array.from(new Set(absRecD.concat(sheetAbs))).sort();
   // "보강 안 함"으로 지운 결석
   const waived = Array.from(new Set(recs.filter(r => String(r['보강면제']||'').trim() === 'Y').map(r => toDateInputValue(r['결석일자'])).filter(Boolean))).sort();
   // 보강 날짜별로, 직접 고른 채운 결석 날짜 모으기
@@ -5701,7 +5705,7 @@ function makeupStatus(name){
     String(r['보강대상결석']||'').split(',').map(x=>toDateInputValue(x.trim())).filter(Boolean).forEach(a=>mkMap[m].add(a));
   });
   // 보강 날 결석(출결 시트 '결석')이면 그 보강은 안 한 것으로 → 결석이 다시 '남은 결석'
-  const missed = new Set((DATA.attendance || []).filter(x => x.name === name && x.status === '결석' && mkMap[x.date] && !abs.includes(x.date)).map(x => x.date));
+  const missed = new Set((DATA.attendance || []).filter(x => x.name === name && x.status === '결석' && mkMap[x.date] && !absRecD.includes(x.date)).map(x => x.date));
   Object.keys(mkMap).forEach(m => { if(missed.has(m)) delete mkMap[m]; });
   const mks = Object.keys(mkMap).sort();
   const left = abs.filter(a => !waived.includes(a)), pairs = [];
@@ -6703,15 +6707,18 @@ async function renderRecordHome(){
   if(cl) cl.onclick = (e)=>{
     e.stopPropagation();
     try{ localStorage.setItem('mkAlertHidden', JSON.stringify(sig)); }catch(err){}
-    alertBox.innerHTML = oldHtml;
+    alertBox.innerHTML = oldHtml; bindMkOld();
     toast('알림을 닫았습니다. 새 결석이 생기면 다시 알려드려요 (결석을 아예 지우려면 시간표 탭 보강 목록에서 날짜 옆 ✕)');
   };
-  const ob = document.getElementById('mkOldBtn');
-  if(ob) ob.onclick = ()=>{
-    activateTab('timetable');
-    const d = document.getElementById('makeupNeededBox'); d.open = true;
-    setTimeout(()=> d.scrollIntoView({ behavior:'smooth', block:'start' }), 300);
-  };
+  function bindMkOld(){
+    const ob = document.getElementById('mkOldBtn');
+    if(ob) ob.onclick = ()=>{
+      activateTab('timetable');
+      const d = document.getElementById('makeupNeededBox'); d.open = true;
+      setTimeout(()=> d.scrollIntoView({ behavior:'smooth', block:'start' }), 300);
+    };
+  }
+  bindMkOld();
   const ab = document.getElementById('mkAlertBtn');
   if(ab) ab.onclick = ()=>{
     activateTab('timetable');
@@ -7534,6 +7541,12 @@ function bindAttendanceEditor(box, name){
     if(mt){ const [h,m] = mt.split(':').map(Number); const e = h*60 + m + 60; end = String(Math.floor(e/60)).padStart(2,'0') + ':' + String(e%60).padStart(2,'0'); }
     busyStart('보강 저장하는 중', 0);
     try{
+      // 「출결」 시트에만 결석으로 적힌 날이면 결석 기록부터 만들어야 보강이 그 결석에 연결됨
+      const hasAbs = (DATA.records || []).some(r => r['학생이름'] === name && toDateInputValue(r['결석일자']) === ad);
+      if(!hasAbs){
+        const ra = await apiPost('addRecord', { studentName:name, absentDate:ad, kind:'schedule' });
+        if(ra.error){ toast(ra.error); return; }
+      }
       const res = await apiPost('addRecord', { studentName:name, makeupDate:md, makeupTime:mt, makeupEndTime:end, makeupTargets:ad, kind:'schedule' });
       if(res.error){ toast(res.error); return; }
       attEdOpenMk = '';

@@ -824,7 +824,7 @@
 <section class="view" id="view-manage">
 
   <div class="block">
-    <div class="block-title"><span class="n c-cobalt">Q</span>학생 검색</div>
+    <div class="block-title"><span class="n c-cobalt">Q</span>학생 검색<button type="button" class="btn sm" id="allReportsBtn" style="margin-left:auto; font-size:12.5px; padding:3px 10px;">📨 월말 리포트 전체</button></div>
     <div class="search-wrap">
       <input type="text" id="manageSearch" placeholder="학생 이름 검색 또는 새 이름 입력" autocomplete="off">
     </div>
@@ -3514,7 +3514,28 @@ function buildNoticeContent(){
   const qs = document.getElementById('quizScore').value.trim();
   if(qs) examParts.push(quizNoticeText(qs));
   const examLine = examParts.length ? `(${examParts.join(' · ')})` : '';
-  return [common, personal, examLine].filter(Boolean).join(' ');
+  return [common, personal, examLine, makeupNoticeLine()].filter(Boolean).join(' ');
+}
+// 알림장에 보강 안내: 이 기록에 넣은 보강 + 이미 잡혀 있는 앞으로 2주 안의 보강
+function makeupNoticeLine(){
+  if(!form.student) return '';
+  const W = ['일','월','화','수','목','금','토'], today = todayStr();
+  const lim = dateKeyOf(new Date(Date.now() + 14*864e5));
+  const fmt = (d, t) => { const x = new Date(d + 'T00:00:00'); return `${x.getMonth()+1}/${x.getDate()}(${W[x.getDay()]})${t ? ' ' + t : ''}`; };
+  const map = {};
+  const fd = (document.getElementById('makeupDate') || {}).value, ft = (document.getElementById('makeupTime') || {}).value;
+  if(fd && fd >= today) map[fd] = ft || '';
+  (DATA.records || []).forEach(r => {
+    if(r['학생이름'] !== form.student.이름) return;
+    const d = toDateInputValue(r['보강일자']);
+    if(!d || d <= today || d > lim) return;
+    if((DATA.attendance || []).some(x => x.name === r['학생이름'] && x.date === d && x.status === '결석')) return;
+    const t = r['보강시간'] ? fmtDT(r['보강시간']).slice(-5) : '';
+    if(!(d in map) || (!map[d] && t)) map[d] = /^\d\d:\d\d$/.test(t) ? t : '';
+  });
+  const ks = Object.keys(map).sort();
+  if(!ks.length) return '';
+  return `${ks.map(d => fmt(d, map[d])).join(', ')} 보강이 있습니다.`;
 }
 function updateCopyPreview(){
   setIfNotFocused('copy_book', form.book || '교재를 선택하면 여기 채워집니다');
@@ -3533,6 +3554,10 @@ document.getElementById('copy_homework').addEventListener('input', function(){
 });
 ['homeworkText','commonNoticeText','personalNoteText','quizScore'].forEach(id=>{
   document.getElementById(id).addEventListener('input', updateCopyPreview);
+});
+['makeupDate','makeupTime'].forEach(id=>{
+  const el = document.getElementById(id);
+  if(el){ el.addEventListener('input', updateCopyPreview); el.addEventListener('change', updateCopyPreview); }
 });
 
 // ---------------- 80점 미만 재시험 ----------------
@@ -4020,7 +4045,8 @@ async function toggleAcademyHoliday(key, on, label){
   const o = academyHolidays();
   if(on) o[key] = label || '학원 휴일'; else delete o[key];
   if(!(await saveAcademyHolidays(o))) return;
-  toast(on ? `${key} 학원 휴일로 지정했어요 (모든 원생 휴강)` : `${key} 학원 휴일을 풀었어요`);
+  const ce = on ? holidayEvents(key) : [];
+  toast(on ? `${key} 학원 휴일로 지정했어요 (모든 원생 휴강)` + (ce.length ? ` · ⚠ 이 날 보강·일정 ${ce.length}건이 있어요` : '') : `${key} 학원 휴일을 풀었어요`);
   refreshAfterHolidayChange();
   if(on) setTimeout(()=> openHolidayNotice([key]), 300);
 }
@@ -4098,7 +4124,7 @@ function renderAcademyHolidayList(){
   const groups = [];
   recent.forEach(k => { const g = groups[groups.length-1]; const prev = g && g[g.length-1]; if(prev && o[prev] === o[k] && (new Date(k + 'T00:00:00') - new Date(prev + 'T00:00:00')) === 864e5) g.push(k); else groups.push([k]); });
   const ml = k => { const d = new Date(k + 'T00:00:00'); return `${d.getMonth()+1}/${d.getDate()}(${W[d.getDay()]})`; };
-  box.innerHTML = groups.length ? groups.map((g,i) => `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:4px 0; border-top:1px solid var(--line,#e6eaf0);"><b>${ml(g[0])}${g.length > 1 ? ' ~ ' + ml(g[g.length-1]) : ''}</b><span>${escapeHtml(o[g[0]] || '학원 휴일')}</span><button type="button" class="btn sm" data-ah-notice="${i}" style="margin-left:auto; padding:2px 8px;">📨 안내 문구</button><button type="button" class="btn ghost sm" data-ah-del="${i}" style="color:var(--coral); border-color:var(--coral); padding:2px 8px;">풀기</button></div>`).join('')
+  box.innerHTML = groups.length ? groups.map((g,i) => `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:4px 0; border-top:1px solid var(--line,#e6eaf0);"><b>${ml(g[0])}${g.length > 1 ? ' ~ ' + ml(g[g.length-1]) : ''}</b><span>${escapeHtml(o[g[0]] || '학원 휴일')}</span>${(()=>{ const c = g.reduce((t,k)=> t + holidayEvents(k).length, 0); return c ? `<span style="font-size:12px; color:#9B2C22; font-weight:700;">⚠ 보강·일정 ${c}건</span>` : ''; })()}<button type="button" class="btn sm" data-ah-notice="${i}" style="margin-left:auto; padding:2px 8px;">📨 안내 문구</button><button type="button" class="btn ghost sm" data-ah-del="${i}" style="color:var(--coral); border-color:var(--coral); padding:2px 8px;">풀기</button></div>`).join('')
     : '<p class="hint" style="margin:0;">지정된 학원 휴일이 없어요</p>';
   box.querySelectorAll('[data-ah-notice]').forEach(b => b.onclick = ()=> openHolidayNotice(groups[+b.dataset.ahNotice]));
   box.querySelectorAll('[data-ah-del]').forEach(b => b.onclick = async ()=>{
@@ -4120,7 +4146,8 @@ document.addEventListener('DOMContentLoaded', ()=>{
     const o = academyHolidays(); let n = 0;
     for(let d = new Date(f + 'T00:00:00'); dateKeyOf(d) <= t && n < 120; d.setDate(d.getDate() + 1)){ o[dateKeyOf(d)] = name; n++; }
     if(!(await saveAcademyHolidays(o))) return;
-    toast(`${n}일을 학원 휴일로 지정했어요 (모든 원생 휴강)`);
+    const ceAll = []; for(let d = new Date(f + 'T00:00:00'); dateKeyOf(d) <= t && ceAll.length < 50; d.setDate(d.getDate() + 1)) holidayEvents(dateKeyOf(d)).forEach(x => ceAll.push(fmtMD(dateKeyOf(d)) + ' ' + x));
+    toast(`${n}일을 학원 휴일로 지정했어요 (모든 원생 휴강)` + (ceAll.length ? ` · ⚠ 겹치는 보강·일정: ${ceAll.slice(0,3).join(', ')}${ceAll.length > 3 ? ' 외' : ''}` : ''));
     const rng = []; for(let d = new Date(f + 'T00:00:00'); dateKeyOf(d) <= t && rng.length < 120; d.setDate(d.getDate() + 1)) rng.push(dateKeyOf(d));
     setTimeout(()=> openHolidayNotice(rng), 300);
     document.getElementById('ahFrom').value = ''; document.getElementById('ahTo').value = ''; document.getElementById('ahName').value = '';
@@ -5108,7 +5135,7 @@ function renderDayHolidayBox(){
   if(!box || !dayDetailDate) return;
   const ah = acadHolidayName(dayDetailDate);
   box.innerHTML = ah
-    ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#FDECEA; border:1px solid #F3B7AE; border-radius:8px;"><b style="color:#B03A2E;">🏫 ${escapeHtml(ah)} · 모든 원생 휴강</b><button type="button" class="btn sm" id="dayHolNotice" style="margin-left:auto;">📨 안내 문구</button><button type="button" class="btn ghost sm" id="dayHolOff">학원 휴일 풀기</button>${(()=>{ const n = holidayAffected([dayDetailDate]); return n.length ? `<div style="flex-basis:100%; font-size:12.5px;">휴강되는 학생 ${n.length}명: ${n.map(escapeHtml).join(', ')}</div>` : ''; })()}</div>`
+    ? `<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; background:#FDECEA; border:1px solid #F3B7AE; border-radius:8px;"><b style="color:#B03A2E;">🏫 ${escapeHtml(ah)} · 모든 원생 휴강</b><button type="button" class="btn sm" id="dayHolNotice" style="margin-left:auto;">📨 안내 문구</button><button type="button" class="btn ghost sm" id="dayHolOff">학원 휴일 풀기</button>${(()=>{ const n = holidayAffected([dayDetailDate]); return n.length ? `<div style="flex-basis:100%; font-size:12.5px;">휴강되는 학생 ${n.length}명: ${n.map(escapeHtml).join(', ')}</div>` : ''; })()}${(()=>{ const e = holidayEvents(dayDetailDate); return e.length ? `<div style="flex-basis:100%; font-size:12.5px; color:#9B2C22; font-weight:700;">⚠ 이 날 잡혀 있는 보강·일정 ${e.length}건: ${e.map(escapeHtml).join(', ')} — 아래 목록에서 날짜를 옮겨 주세요</div>` : ''; })()}</div>`
     : `<button type="button" class="btn ghost sm" id="dayHolOn" style="color:#B03A2E; border-color:#F3B7AE;">🏫 이 날을 학원 휴일로 지정 (모든 원생 휴강)</button>`;
   const on = document.getElementById('dayHolOn'), off = document.getElementById('dayHolOff');
   if(on) on.onclick = ()=>{
@@ -6616,7 +6643,7 @@ function renderRetestPanel(){
     <summary style="cursor:pointer; list-style:none; display:flex; gap:6px; align-items:center;">🔁 <span>재시험 남은 학생 <b>${list.length}명</b>${due ? ` · <b style="color:#B4532A;">오늘까지 ${due}명</b>` : ''}</span><span style="margin-left:auto; font-size:12.5px; white-space:nowrap;">펼치기 ▾</span></summary>
     <div style="margin-top:8px;">${list.map((x,i)=>{
       const d = x.q.date, tag = !d ? '<span style="opacity:.6;">날짜 미정</span>' : d < today ? `<b style="color:#c0392b;">${fmtMD(d)} 지남</b>` : d === today ? '<b style="color:#B4532A;">오늘</b>' : fmtMD(d);
-      return `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:7px 0; border-top:1px solid rgba(0,0,0,.06);">
+      return `<div data-rt-name="${escapeHtml(x.r['학생이름'])}" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:7px 0; border-top:1px solid rgba(0,0,0,.06); border-radius:6px; transition:background .4s;">
         <span style="min-width:0; flex:1;"><b>${escapeHtml(x.r['학생이름'])}</b> <span style="font-size:12.5px; opacity:.75;">${fmtMD(String(x.r['작성일시']).slice(0,10))} ${escapeHtml(x.r['오늘진도']||'')} · ${x.q.score}점</span> · 재시험 ${tag}</span>
         <button class="btn sm teal" data-rt-pass="${i}">통과</button><button class="btn sm" data-rt-again="${i}">다시</button></div>`;
     }).join('')}
@@ -6659,13 +6686,22 @@ async function renderRecordHome(){
   let hidden = [];
   try{ hidden = JSON.parse(localStorage.getItem('mkAlertHidden') || '[]'); }catch(e){}
   const fresh = sig.filter(k => !hidden.includes(k));
-  alertBox.innerHTML = (total && fresh.length) ? `<div class="mk-alert" id="mkAlertBtn">🔁 <span>보강이 안 잡힌 결석 <b>${total}건</b> (${need.length}명) · ${need.slice(0,4).map(x=>escapeHtml(x.name)).join(', ')}${need.length > 4 ? ' 외' : ''}</span><span style="margin-left:auto; font-size:12.5px; white-space:nowrap;">보강 잡기 ›</span><button type="button" id="mkAlertClose" title="알림 닫기" style="border:none; background:none; font-size:16px; cursor:pointer; color:var(--ink-soft); padding:0 2px 0 6px;">✕</button></div>` : '';
+  const oldLim = dateKeyOf(new Date(Date.now() - 14*864e5));
+  const oldList = need.filter(x => x.st.remaining.some(d => d <= oldLim));
+  const oldHtml = oldList.length ? `<div class="mk-alert" id="mkOldBtn" style="background:#FDECEA; border-color:#E57368; color:#9B2C22;">⏰ <span><b>2주 넘게 보강이 안 잡힌 학생 ${oldList.length}명</b> · ${oldList.slice(0,4).map(x => `${escapeHtml(x.name)}(${x.st.remaining.filter(d => d <= oldLim).map(fmtMD).join(', ')})`).join(', ')}${oldList.length > 4 ? ' 외' : ''}</span><span style="margin-left:auto; font-size:12.5px; white-space:nowrap;">보강 잡기 ›</span></div>` : '';
+  alertBox.innerHTML = oldHtml + ((total && fresh.length) ? `<div class="mk-alert" id="mkAlertBtn">🔁 <span>보강이 안 잡힌 결석 <b>${total}건</b> (${need.length}명) · ${need.slice(0,4).map(x=>escapeHtml(x.name)).join(', ')}${need.length > 4 ? ' 외' : ''}</span><span style="margin-left:auto; font-size:12.5px; white-space:nowrap;">보강 잡기 ›</span><button type="button" id="mkAlertClose" title="알림 닫기" style="border:none; background:none; font-size:16px; cursor:pointer; color:var(--ink-soft); padding:0 2px 0 6px;">✕</button></div>` : '');
   const cl = document.getElementById('mkAlertClose');
   if(cl) cl.onclick = (e)=>{
     e.stopPropagation();
     try{ localStorage.setItem('mkAlertHidden', JSON.stringify(sig)); }catch(err){}
-    alertBox.innerHTML = '';
+    alertBox.innerHTML = oldHtml;
     toast('알림을 닫았습니다. 새 결석이 생기면 다시 알려드려요 (결석을 아예 지우려면 시간표 탭 보강 목록에서 날짜 옆 ✕)');
+  };
+  const ob = document.getElementById('mkOldBtn');
+  if(ob) ob.onclick = ()=>{
+    activateTab('timetable');
+    const d = document.getElementById('makeupNeededBox'); d.open = true;
+    setTimeout(()=> d.scrollIntoView({ behavior:'smooth', block:'start' }), 300);
   };
   const ab = document.getElementById('mkAlertBtn');
   if(ab) ab.onclick = ()=>{
@@ -6723,8 +6759,10 @@ async function renderRecordHome(){
     const btns = ab ? ''
       : (att && first) ? `<button type="button" class="att-mini undo" data-att-unmark="${en}" title="출석 취소">출석 취소</button>`
       : (done || att || !first) ? '' : `<span class="att-pair"><button type="button" class="att-mini in" data-att-in="${en}">출석</button><button type="button" class="att-mini out" data-att-out="${en}">결석</button></span>`;
-    const rtb = (first && rtToday[n]) ? `<span title="재시험 ${rtToday[n].join(', ')}" style="font-size:11px; font-weight:700; color:#fff; background:${rtToday[n].some(x => x.over) ? '#c0392b' : '#B4532A'}; border-radius:8px; padding:0 6px; margin-left:3px;">재시험${rtToday[n].some(x => x.over) ? ' 지남' : ''}</span>` : '';
-    return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}"><span data-today-name="${en}">${done ? '✓ ' : att ? '🙋 ' : ''}${en}${ab ? ' (결석)' : ''}</span>${rtb}${btns}</span>`;
+    const rtb = (first && rtToday[n]) ? `<span data-rt-goto="${en}" role="button" title="재시험 ${rtToday[n].join(', ')}" style="font-size:11px; font-weight:700; color:#fff; background:${rtToday[n].some(x => x.over) ? '#c0392b' : '#B4532A'}; border-radius:8px; padding:0 6px; margin-left:3px;">재시험${rtToday[n].some(x => x.over) ? ' 지남' : ''}</span>` : '';
+    const dd = first ? examDday(n) : null;
+    const ddb = dd != null ? `<span title="학교 시험" style="font-size:11px; font-weight:700; color:#fff; background:${dd <= 3 ? '#7B2CBF' : '#9D6BD3'}; border-radius:8px; padding:0 6px; margin-left:3px;">시험 ${dd === 0 ? 'D-DAY' : 'D-' + dd}</span>` : '';
+    return `<span class="today-name${ab ? ' absent' : done ? ' done' : att ? ' att' : ''}"><span data-today-name="${en}">${done ? '✓ ' : att ? '🙋 ' : ''}${en}${ab ? ' (결석)' : ''}</span>${rtb}${ddb}${btns}</span>`;
   };
   if(todayHol && !rows.length){
     list.innerHTML = `<div style="padding:10px 12px; background:#FDECEA; border:1px solid #F3B7AE; border-radius:8px; color:#B03A2E; font-weight:700;">🏫 오늘은 ${escapeHtml(todayHol)}이에요 · 모든 원생 휴강</div>`;
@@ -6757,6 +6795,7 @@ async function renderRecordHome(){
       const blk = (r, x0, w) => `<div class="td-ev ${r.kind}" style="${pos(r, x0, w)}">
           <div class="td-t">${hm(r.start)}~${hm(r.end)}시${r.kind === 'test' ? '' : ' · ' + (KIND[r.kind] || '')}</div>
           ${r.names.length && r.labels.length ? `<div style="font-size:12px; opacity:.8;">${r.labels.map(escapeHtml).join(' · ')}</div>` : ''}
+          ${(()=>{ const left = r.names.filter(n => { const t0 = timeOf[n]; return t0 && r.start === t0.start && r.kind === t0.kind && !absentNames.has(n) && !findTodayRecord(n) && !attendedToday().includes(n) && !(DATA.attendance || []).some(x => x.date === today && x.name === n && x.status); }); return left.length >= 2 ? `<button type="button" class="att-mini in" data-att-all='${escapeHtml(JSON.stringify(left))}' style="margin:2px 0;">✅ 모두 출석 (${left.length}명)</button>` : ''; })()}
           <div>${r.names.map(n => chip(n, r)).join('')}${r.names.length ? '' : r.labels.map(l=>`<span style="font-size:12px; opacity:.8;">${escapeHtml(l)}</span>`).join(' ')}</div></div>`;
       let lines = '', marks = '';
       for(let h = h0; h <= h1; h++){
@@ -6788,6 +6827,20 @@ async function renderRecordHome(){
   list.querySelectorAll('[data-att-in]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); markAttended(b.dataset.attIn); toast(`${b.dataset.attIn} 출석`); renderRecordHome(); }));
   list.querySelectorAll('[data-att-out]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); markAbsentToday(b.dataset.attOut, b); }));
   list.querySelectorAll('[data-att-unmark]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); unmarkAttended(b.dataset.attUnmark); toast(`${b.dataset.attUnmark} 출석을 취소했어요`); renderRecordHome(); }));
+  list.querySelectorAll('[data-rt-goto]').forEach(b=> b.addEventListener('click', e=>{
+    e.stopPropagation();
+    const d = document.getElementById('rtBox'); if(!d) return;
+    d.open = true;
+    const row = [...d.querySelectorAll('[data-rt-name]')].find(x => x.dataset.rtName === b.dataset.rtGoto);
+    if(row){ row.scrollIntoView({ behavior:'smooth', block:'center' }); row.style.background = '#FFE9D6'; setTimeout(()=>{ row.style.background = ''; }, 1800); }
+  }));
+  list.querySelectorAll('[data-att-all]').forEach(b=> b.addEventListener('click', e=>{
+    e.stopPropagation();
+    const names = JSON.parse(b.dataset.attAll);
+    names.forEach(n => markAttended(n));
+    toast(`${names.length}명 모두 출석했어요 · 빠진 학생은 결석을 눌러 주세요`);
+    renderRecordHome();
+  }));
   list.querySelectorAll('[data-att-mkundo]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); attSet(b.dataset.attMkundo, ''); toast(`${b.dataset.attMkundo} 보강 결석을 취소했어요`); renderRecordHome(); }));
   list.querySelectorAll('[data-att-undo]').forEach(b=> b.addEventListener('click', e=>{ e.stopPropagation(); undoAbsentToday(b.dataset.attUndo, b); }));
   block.style.display = '';
@@ -6874,6 +6927,15 @@ async function markAbsentToday(name, btn){
     toast(`${name} 결석으로 등록했어요` + calNote(res) + ' · 보강은 시간표 탭에서 잡으면 돼요');
     await loadData();
   }catch(e){ toast('저장 실패: ' + e.message); if(btn) btn.disabled = false; }
+}
+// 학교 시험까지 남은 날 (2주 안일 때만)
+function examDday(name){
+  const s = (DATA.students || []).find(x => x.이름 === name);
+  if(!s || !s.시험날짜) return null;
+  const m = String(fmtDT(s.시험날짜) || s.시험날짜).match(/(\d{4})-(\d{2})-(\d{2})/);
+  if(!m) return null;
+  const diff = Math.round((new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00`) - new Date(todayStr() + 'T00:00:00')) / 864e5);
+  return diff >= 0 && diff <= 14 ? diff : null;
 }
 function isMakeupOnlyToday(name){
   const today = todayStr();
@@ -7229,6 +7291,23 @@ function monthlyReportText(name, ym){
   L.push('');
   L.push('한 달 동안 성실히 따라와 주어 감사합니다. 궁금하신 점은 언제든 편하게 연락 주세요.');
   return L.join('\n');
+}
+// 2. 이번 달(또는 고른 달) 수업 기록이 있는 학생 전체 리포트
+function openAllReports(ym){
+  ym = ym || todayStr().slice(0,7);
+  const names = [...new Set((DATA.records || []).filter(r => recDate(r).slice(0,7) === ym && !isScheduleOnly(r)).map(r => r['학생이름']))]
+    .filter(n => (DATA.students || []).some(s => s.이름 === n)).sort((a,b)=> a.localeCompare(b, 'ko'));
+  const nav = `<div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;"><button type="button" class="btn ghost sm" id="arPrev" style="padding:2px 8px;">◀</button><b>${+ym.slice(0,4)}년 ${+ym.slice(5)}월</b><button type="button" class="btn ghost sm" id="arNext" style="padding:2px 8px;">▶</button><span class="hint" style="margin:0 0 0 auto;">수업 기록 있는 학생 ${names.length}명</span></div>`;
+  if(!names.length){ openTextOut('월말 리포트 전체', '', nav + '<p class="hint">이 달에 수업 기록이 있는 학생이 없어요</p>'); document.getElementById('textOutArea').style.display = 'none'; document.getElementById('textOutCopy').parentElement.style.display = 'none'; }
+  else openTextOutMulti('월말 리포트 전체', names.map(n => ({ label: '👤 ' + n, text: monthlyReportText(n, ym) })), nav);
+  document.getElementById('arPrev').onclick = ()=> openAllReports(ymAdd(ym, -1));
+  document.getElementById('arNext').onclick = ()=> openAllReports(ymAdd(ym, 1));
+}
+document.getElementById('allReportsBtn').addEventListener('click', ()=> openAllReports());
+// 5. 학원 휴일에 이미 잡힌 보강·일정
+function holidayEvents(dateKey){
+  const ev = (typeof collectCalEvents === 'function' ? collectCalEvents()[dateKey] : null) || { makeup:[], other:[] };
+  return (ev.makeup || []).map(m => `보강 ${m.name}${m.time ? ' ' + m.time : ''}`).concat((ev.other || []).map(o => `일정 ${o.title}${o.time ? ' ' + o.time : ''}`));
 }
 function openMonthlyReport(name, ym){
   openTextOut(`${name} ${+ym.slice(5)}월 리포트`, monthlyReportText(name, ym), '<p class="hint" style="margin:0 0 6px;">학부모님께 보낼 문구예요. 이번 달 출결·진도·시험·과제·특이사항을 모았어요.</p>');

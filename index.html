@@ -4046,7 +4046,20 @@ function holidayNoticeText(dates){
   const when = dates.length === 1 ? md(dates[0]) + '은' : `${md(dates[0])}부터 ${md(dates[dates.length-1])}까지는`;
   const lc = name.charCodeAt(name.length - 1), jong = lc >= 0xAC00 && lc <= 0xD7A3 ? (lc - 0xAC00) % 28 : 0;
   const ro = (jong === 0 || jong === 8) ? '로' : '으로';   // 받침 없거나 ㄹ이면 '로'
-  return `[학원 안내]\n안녕하세요. ${when} ${name}${ro} 수업이 없습니다.\n해당 날짜 수업은 쉬어 가며, 보강이 필요한 경우 따로 안내드리겠습니다.\n감사합니다.`;
+  // 덕담: 휴일 이름·날짜에 맞춰
+  const md0 = dates[0].slice(5), all = dates.map(d => d.slice(5));
+  const pub = dates.map(d => SPECIFIC_HOLIDAYS[d] || FIXED_HOLIDAYS[d.slice(5)] || '').join(' ');
+  const key = name + ' ' + pub;
+  let wish;
+  if(/크리스마스|성탄/.test(key) || all.includes('12-25')) wish = '가족과 함께 따뜻하고 행복한 크리스마스 보내세요. 🎄';
+  else if(/새해|신정/.test(key) || all.includes('01-01')) wish = '새해 복 많이 받으시고, 올 한 해도 건강하고 좋은 일만 가득하시길 바랍니다.';
+  else if(/설/.test(key)) wish = '새해 복 많이 받으시고, 가족과 함께 따뜻하고 넉넉한 설 명절 보내세요.';
+  else if(/추석|한가위/.test(key)) wish = '가족과 함께 풍성하고 즐거운 한가위 보내세요.';
+  else if(/방학/.test(key)) wish = '푹 쉬면서 건강하고 즐거운 방학 보내세요.';
+  else if(/어린이/.test(key)) wish = '아이와 함께 즐겁고 행복한 하루 보내세요.';
+  else if(/여름|휴가/.test(key)) wish = '무더위에 건강 조심하시고, 즐거운 휴가 보내세요.';
+  else wish = '편안하고 즐거운 휴일 보내세요.';
+  return `[학원 안내]\n안녕하세요. ${when} ${name}${ro} ${/학원/.test(name) ? '' : '학원 '}수업이 없습니다.\n${wish}\n늘 믿고 맡겨 주셔서 감사합니다.`;
 }
 function openHolidayNotice(dates){
   const n = holidayAffected(dates);
@@ -4092,7 +4105,7 @@ document.addEventListener('DOMContentLoaded', ()=>{
 });
 function getHolidayName(key){
   const ah = acadHolidayName(key);
-  if(ah) return '🏫 ' + ah + (SPECIFIC_HOLIDAYS[key] || FIXED_HOLIDAYS[key.slice(5)] ? ' · ' + (SPECIFIC_HOLIDAYS[key] || FIXED_HOLIDAYS[key.slice(5)]) : '');
+  if(ah){ const pub = SPECIFIC_HOLIDAYS[key] || FIXED_HOLIDAYS[key.slice(5)] || ''; return '🏫 ' + ah + (pub && pub !== ah && !ah.includes(pub) ? ' · ' + pub : ''); }
   if(SPECIFIC_HOLIDAYS[key]) return SPECIFIC_HOLIDAYS[key];
   const md = key.slice(5);
   return FIXED_HOLIDAYS[md] || null;

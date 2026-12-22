@@ -1,4 +1,5 @@
 /**
+ * (자동 배포: server/Code.gs가 main에 올라오면 GitHub Actions가 앱스크립트에 새 버전으로 배포)
  * 학생 알림장 도우미 - 백엔드 (Google Apps Script)
  * 시트 구성
  *  - 학생DB : 이름 | 학교학년 | 시험범위 | 시험날짜 | 교과서 | 시험기간

@@ -895,6 +895,10 @@
       <input type="date" id="md_examDate">
       <label>시험범위</label>
       <input type="text" id="md_examRange">
+      <div style="display:flex; align-items:center; gap:6px; margin-top:6px;">
+        <button type="button" class="btn ghost sm" id="md_examClear" style="color:var(--coral); border-color:var(--coral);">🗑 시험 정보 비우기</button>
+        <span class="hint" style="margin:0;">시험이 끝나면 다음 날 자동으로 비워져요</span>
+      </div>
       <div class="row" style="margin-top:10px;">
         <button class="btn ghost sm" id="md_editCancel">취소</button>
         <button class="btn primary sm" id="md_save">구글 시트에 저장</button>
@@ -5976,7 +5980,8 @@ document.getElementById('md_save').addEventListener('click', async ()=>{
     textbook: document.getElementById('md_book').value.trim(),
     examPeriod: document.getElementById('md_examPeriod').value.trim(),
     examDate: document.getElementById('md_examDate').value,
-    examRange: document.getElementById('md_examRange').value.trim()
+    examRange: document.getElementById('md_examRange').value.trim(),
+    allowBlank: '1'   // 시험 칸을 비우고 저장하면 시트에서도 지움
   };
   try{
     const res = await apiPost('updateStudent', payload);
@@ -5987,6 +5992,10 @@ document.getElementById('md_save').addEventListener('click', async ()=>{
     if(updated) renderCompactInfo(updated);
     showCompactView();
   }catch(err){ toast('저장 실패: ' + err.message); }
+});
+document.getElementById('md_examClear').addEventListener('click', ()=>{
+  ['md_examPeriod','md_examDate','md_examRange'].forEach(id => { document.getElementById(id).value = ''; });
+  toast('시험 칸을 비웠어요 · "구글 시트에 저장"을 누르면 지워져요');
 });
 document.getElementById('md_delete').addEventListener('click', async ()=>{
   const name = document.getElementById('md_originalName').value;

@@ -201,7 +201,7 @@ function doPost(e) {
 }
 
 // ================= 버전 · 비밀번호 · 설정 =================
-const SERVER_VERSION = '2026-12-24';
+const SERVER_VERSION = '2026-12-25';
 function getAppPw() { return PropertiesService.getScriptProperties().getProperty('APP_PASSWORD') || ''; }
 function checkAuth(p) {
   const pw = getAppPw();
@@ -401,6 +401,7 @@ function getAllData(allRecords) {
   const ss = getSS();
   autoPurgeRecords(); // 하루 한 번: 한 달 지난 수업기록 정리
   try { autoPromoteGrades_(ss); } catch (err) {}
+  try { autoClearPastExams_(ss); } catch (err) {}
 
   // 1. 학생 목록
   let students = [];
@@ -802,8 +803,11 @@ function updateStudent(p) {
   for (let i = 1; i < data.length; i++) {
     if (data[i][nameIdx] && data[i][nameIdx].toString().trim() === name) {
       const rowNum = i + 1;
+      const blankOk = String(p.allowBlank || '') === '1';
+      const examNames = ['시험범위', '시험날짜', '시험기간'];
       const setCell = (names, val) => {
-        if (val === undefined || val === null || val === '') return;
+        if (val === undefined || val === null) return;
+        if (val === '' && !(blankOk && examNames.indexOf(names[0]) !== -1)) return;
         const idx = getHeaderIndex(headers, names);
         if (idx !== -1) sheet.getRange(rowNum, idx + 1).setValue(val);
       };
@@ -816,6 +820,50 @@ function updateStudent(p) {
     }
   }
   return { error: '학생을 찾을 수 없습니다' };
+}
+
+// 하루 한 번: 학교 시험이 끝난(마지막 시험 날짜 다음 날부터) 학생의 시험기간·시험날짜·시험범위를 비워서 다음 시험을 새로 넣게 함
+function examEndDate_(dateVal, periodVal) {
+  const tz = getTZ();
+  let best = null;
+  const consider = d => { if (d && !isNaN(d) && (!best || d > best)) best = d; };
+  let baseYear = Number(Utilities.formatDate(new Date(), tz, 'yyyy'));
+  if (dateVal instanceof Date) { consider(dateVal); baseYear = dateVal.getFullYear(); }
+  else if (dateVal) {
+    const m = String(dateVal).match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) { const d = new Date(+m[1], +m[2] - 1, +m[3]); consider(d); baseYear = +m[1]; }
+  }
+  const per = String(periodVal || '');
+  const re = /(?:(\d{4})[.\-\/]\s*)?(\d{1,2})\s*[\/.월]\s*(\d{1,2})/g;
+  let mm, last = null;
+  while ((mm = re.exec(per))) last = mm;
+  if (last) {
+    let y = last[1] ? +last[1] : baseYear;
+    let d = new Date(y, +last[2] - 1, +last[3]);
+    if (!last[1] && best && d < best && (best - d) > 180 * 864e5) d = new Date(y + 1, +last[2] - 1, +last[3]);
+    consider(d);
+  }
+  return best;
+}
+function autoClearPastExams_(ss) {
+  const props = PropertiesService.getScriptProperties();
+  const today = Utilities.formatDate(new Date(), getTZ(), 'yyyy-MM-dd');
+  if (props.getProperty('examClearedOn') === today) return;
+  props.setProperty('examClearedOn', today);
+  const sheet = getStudentSheet(ss);
+  if (!sheet) return;
+  const data = sheet.getDataRange().getValues();
+  const h = data[0];
+  const iD = getHeaderIndex(h, ['시험날짜']), iP = getHeaderIndex(h, ['시험기간']), iR = getHeaderIndex(h, ['시험범위']);
+  if (iD === -1 && iP === -1) return;
+  const todayD = new Date(today + 'T00:00:00');
+  for (let i = 1; i < data.length; i++) {
+    const end = examEndDate_(iD !== -1 ? data[i][iD] : '', iP !== -1 ? data[i][iP] : '');
+    if (!end) continue;
+    const endKey = Utilities.formatDate(end, getTZ(), 'yyyy-MM-dd');
+    if (endKey >= today) continue;
+    [iD, iP, iR].forEach(c => { if (c !== -1) sheet.getRange(i + 1, c + 1).setValue(''); });
+  }
 }
 
 function deleteStudent(p) {

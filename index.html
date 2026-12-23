@@ -5689,10 +5689,14 @@ document.getElementById('ns_save').addEventListener('click', async ()=>{
 // 학생별 결석·보강을 날짜순으로 짝지음 (보강 하나 = 그 전의 가장 오래된 결석 하나)
 function makeupStatus(name){
   const recs = (DATA.records || []).filter(r => r['학생이름'] === name);
-  const absRecD = recs.map(r => toDateInputValue(r['결석일자'])).filter(Boolean);
+  const absRecAll = recs.map(r => toDateInputValue(r['결석일자'])).filter(Boolean);
   const mkDates = new Set(recs.map(r => toDateInputValue(r['보강일자'])).filter(Boolean));
-  // 「출결」 시트에만 결석으로 적힌 날(보강 날 제외)도 결석으로 셈 → 보강 남은 결석에 빠지지 않게
-  const sheetAbs = (DATA.attendance || []).filter(x => x.name === name && x.status === '결석' && !mkDates.has(x.date)).map(x => x.date);
+  // 보강 날에 결석 = '보강 결석' (정규 수업 결석과 구분). 결석 기록으로 들어왔든 출결 시트로 들어왔든 같음
+  const sheetAbsAll = (DATA.attendance || []).filter(x => x.name === name && x.status === '결석').map(x => x.date);
+  const isMkAbs = d => (mkDates.has(d) || timetableMakeupOn(name, d)) && !hasRegularClassOn(name, d);
+  const mkAbsDates = Array.from(new Set(absRecAll.concat(sheetAbsAll).filter(isMkAbs))).sort();
+  const absRecD = absRecAll.filter(d => !mkAbsDates.includes(d));
+  const sheetAbs = sheetAbsAll.filter(d => !mkAbsDates.includes(d));
   const abs = Array.from(new Set(absRecD.concat(sheetAbs))).sort();
   // "보강 안 함"으로 지운 결석
   const waived = Array.from(new Set(recs.filter(r => String(r['보강면제']||'').trim() === 'Y').map(r => toDateInputValue(r['결석일자'])).filter(Boolean))).sort();
@@ -5705,8 +5709,9 @@ function makeupStatus(name){
     String(r['보강대상결석']||'').split(',').map(x=>toDateInputValue(x.trim())).filter(Boolean).forEach(a=>mkMap[m].add(a));
   });
   // 보강 날 결석(출결 시트 '결석')이면 그 보강은 안 한 것으로 → 결석이 다시 '남은 결석'
-  const missed = new Set((DATA.attendance || []).filter(x => x.name === name && x.status === '결석' && mkMap[x.date] && !absRecD.includes(x.date)).map(x => x.date));
-  Object.keys(mkMap).forEach(m => { if(missed.has(m)) delete mkMap[m]; });
+  const missed = new Set(mkAbsDates);
+  const missedTargets = {};   // 빠진 보강 → 원래 채우려던 결석
+  Object.keys(mkMap).forEach(m => { if(missed.has(m)){ missedTargets[m] = [...mkMap[m]]; delete mkMap[m]; } });
   const mks = Object.keys(mkMap).sort();
   const left = abs.filter(a => !waived.includes(a)), pairs = [];
   // ① 채울 결석을 직접 고른 보강 (보강 한 번으로 여러 결석 가능)
@@ -5724,12 +5729,29 @@ function makeupStatus(name){
     else { pairs.push({ absents:[left[i]], makeup:m }); left.splice(i,1); }
   });
   pairs.sort((a,b)=> a.makeup.localeCompare(b.makeup));
-  return { absences:abs, waived, makeups:mks, pairs, remaining:left, missedMakeups:[...missed].sort() };
+  // 남은 결석마다 '빠진 보강' 날짜 (예: 12/14 결석 ← 12/23 보강 결석)
+  const missedFor = {};
+  Object.keys(missedTargets).forEach(m => { const t = missedTargets[m].filter(a => left.includes(a)); const tgt = t.length ? t : (left.filter(a => a <= m).slice(-1)); tgt.forEach(a => (missedFor[a] = missedFor[a] || []).push(m)); });
+  [...missed].filter(m => !missedTargets[m]).forEach(m => { const a = left.filter(x => x <= m).slice(-1)[0]; if(a) (missedFor[a] = missedFor[a] || []).push(m); });
+  return { absences:abs, waived, makeups:mks, pairs, remaining:left, missedMakeups:[...missed].sort(), missedFor };
+}
+// 시간표(공유 시간표·추가 수업)에 이 학생 '보강' 칸이 있는 날
+function timetableMakeupOn(name, d){
+  try{ return (getDaySchedule(d, true) || []).some(it => (it.kind === 'makeup' || it.kind === 'makeuptest' || /보강/.test(it.label || '')) && namesInLabel(it.label).names.includes(name)); }catch(e){ return false; }
+}
+// 그날 이 학생 정규 수업(보강 아닌 수업)이 있는지
+function hasRegularClassOn(name, d){
+  try{ return (getDaySchedule(d, true) || []).some(it => (it.kind === 'class' || it.kind === 'test' || it.kind === 'addtest') && !/보강/.test(it.label || '') && namesInLabel(it.label).names.includes(name)); }catch(e){ return false; }
 }
 // 결석을 보강 남음에서 빼기 / 되돌리기
 async function setAbsenceWaived(name, date, on){
   if(on && !confirm(`${name} 학생의 ${shortDate(date)} 결석을 "보강 남음"에서 뺄까요?\n(결석 기록은 그대로 남고, 언제든 되돌릴 수 있습니다)`)) return;
   try{
+    // 「출결」 시트에만 적힌 결석이면 결석 기록부터 만들어야 '보강 안 함'을 표시할 수 있음
+    if(on && !(DATA.records || []).some(r => r['학생이름'] === name && toDateInputValue(r['결석일자']) === date)){
+      const ra = await apiPost('addRecord', { studentName:name, absentDate:date, kind:'schedule' });
+      if(ra.error){ toast(ra.error); return; }
+    }
     const res = await apiPost('waiveAbsence', { studentName:name, date, waived: on ? 'Y' : '' });
     if(res.error){ toast(res.error); return; }
     toast(on ? `${shortDate(date)} 결석을 보강 남음에서 뺐습니다` : `${shortDate(date)} 결석을 다시 보강 남음에 넣었습니다`);
@@ -5743,7 +5765,8 @@ async function setAbsenceWaived(name, date, on){
   }catch(e){ toast('저장 실패: ' + e.message); }
 }
 function absChip(name, d){
-  return `<span class="mk-chip">${shortDate(d)}<button type="button" title="보강 안 함 (보강 남음에서 빼기)" data-waive-name="${escapeHtml(name)}" data-waive-date="${d}">✕</button></span>`;
+  const mf = (makeupStatus(name).missedFor || {})[d];
+  return `<span class="mk-chip">${shortDate(d)}${mf ? `<small style="opacity:.8; margin-left:3px;">(${mf.map(shortDate).join(', ')} 보강 결석)</small>` : ''}<button type="button" title="보강 안 함 (보강 남음에서 빼기)" data-waive-name="${escapeHtml(name)}" data-waive-date="${d}">✕</button></span>`;
 }
 function bindWaiveButtons(box){
   box.querySelectorAll('[data-waive-date]').forEach(b=>b.addEventListener('click', e=>{ e.stopPropagation(); setAbsenceWaived(b.dataset.waiveName, b.dataset.waiveDate, true); }));
@@ -7249,7 +7272,7 @@ function monthAttendanceCounts(name, ym){
   const c = { 출석:0, 결석:0, 보강:0, 보강결석:0, absDates:[], mkDates:[] };
   [...dates].filter(d => d && (!ym || d.slice(0,7) === ym)).forEach(d => {
     const v = attDayStatus(name, d);
-    const isAbs = (DATA.records || []).some(r => r['학생이름'] === name && toDateInputValue(r['결석일자']) === d);
+    const isAbs = st.absences.includes(d);
     if(mkAll.has(d) && !isAbs){ if(v === '결석') c.보강결석++; return; }   // 보강 날은 아래에서 셈
     if(v === '출석') c.출석++;
     else if(v === '결석'){ c.결석++; c.absDates.push(d); }
@@ -7379,7 +7402,7 @@ function attendanceRows(name, ym){
     const lesson = recs.some(r => recDate(r) === d && !isScheduleOnly(r) && (r['오늘진도'] || r['오늘과제']));
     const status = attDayStatus(name, d);
     const mkRec = mkOf[d] ? recs.find(r => toDateInputValue(r['보강일자']) === mkOf[d]) : null;
-    return { date:d, time: cls[d] || hol[d] || '', planned: !!cls[d], holiday: hol[d] && !absRec[d] && !att[d] && !lesson ? acadHolidayName(d) : '', status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkAll.has(d), makeupOnly: mkAll.has(d) && !cls[d] && !absRec[d], missedMakeup: (st.missedMakeups || []).includes(d), memo: attMemoOf(name, d), mkRec,
+    return { date:d, time: cls[d] || hol[d] || '', planned: !!cls[d], holiday: hol[d] && !absRec[d] && !att[d] && !lesson ? acadHolidayName(d) : '', status, absRecs:absRec[d] || [], makeup: mkOf[d] || '', waived: st.waived.includes(d), isMakeupDay: mkAll.has(d), makeupOnly: mkAll.has(d) && !cls[d], missedMakeup: (st.missedMakeups || []).includes(d), memo: attMemoOf(name, d), mkRec,
       mkTime: mkRec && mkRec['보강시간'] ? fmtDT(mkRec['보강시간']).slice(-5) : '' };
   });
 }
@@ -7403,6 +7426,7 @@ function attendanceEditorHtml(name){
       <button type="button" class="att-mini in" data-ae="${r.date}" data-st="출석" style="${r.status==='출석'?'outline:2px solid #2e8b57; ':'opacity:.55; '}">출석</button>
       <button type="button" class="att-mini out" data-ae="${r.date}" data-st="결석" style="${r.status==='결석'?'outline:2px solid #c0392b; ':'opacity:.55; '}">결석</button>${stTxt}
       ${r.status === '결석' && r.makeup && attEdEditMk === r.date ? `<div style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; margin-top:2px; background:#EEF7F0; border:1px dashed #8FCB9F; border-radius:8px;"><span style="font-size:12.5px; color:#1f6b3a; font-weight:700;">보강일 수정</span><input type="date" class="ae-mke-date" value="${r.makeup}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><input type="time" class="ae-mke-time" value="${r.mkTime}" step="1800" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><button type="button" class="btn sm teal" data-ae-mke-save="${r.date}" style="padding:3px 10px;">수정 저장</button><button type="button" class="btn ghost sm" data-ae-mke-del="${r.date}" style="padding:3px 8px; color:var(--coral); border-color:var(--coral);">보강 지우기</button><button type="button" class="btn ghost sm" data-ae-mke-cancel="1" style="padding:3px 8px;">닫기</button></div>`
+      : r.status === '결석' && r.makeupOnly ? `<span style="font-size:12px; opacity:.75;">→ 원래 결석(${(Object.keys(makeupStatus(name).missedFor || {}).filter(a => (makeupStatus(name).missedFor[a] || []).includes(r.date)).map(a => { const x = new Date(a + 'T00:00:00'); return (x.getMonth()+1) + '/' + x.getDate(); }).join(', ')) || '-'})이 다시 보강 남음</span>`
       : r.status === '결석' ? (r.makeup && attEdOpenMk !== r.date ? `<span style="font-size:12.5px; color:#1f6b3a;">→ 보강 <b>${dl(r.makeup)}</b>${r.mkTime ? ' ' + r.mkTime : ''}</span> <button type="button" class="btn ghost sm" data-ae-edit="${r.date}" style="padding:2px 8px;">수정</button> <button type="button" class="btn ghost sm" data-ae-open="${r.date}" style="padding:2px 8px;">보강 추가</button>`
         : r.waived && attEdOpenMk !== r.date ? '<span style="font-size:12.5px; opacity:.7;">보강 안 함</span>'
         : `<div style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:6px 8px; margin-top:2px; background:#FFF4EC; border:1px dashed #E7A27C; border-radius:8px;"><span style="font-size:12.5px; color:#B4532A; font-weight:700;">보강일</span><input type="date" class="ae-mk-date" data-for="${r.date}" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><input type="time" class="ae-mk-time" data-for="${r.date}" value="${r.time ? r.time.slice(0,5) : ''}" step="1800" style="width:auto; margin:0; padding:3px 6px; font-size:13px;"><button type="button" class="btn sm teal" data-ae-mk="${r.date}" style="padding:3px 10px;">보강 저장</button><div class="ae-sug" data-for="${r.date}" style="flex-basis:100%; display:flex; flex-wrap:wrap; gap:4px; align-items:center;">${(()=>{ const sl = suggestMakeupSlots(name, 6); return sl.length ? '<span style="font-size:12px; opacity:.75;">빈 시간</span>' + sl.map(x => { const dd = new Date(x.date + 'T00:00:00'); return `<span class="slot-chip" data-sug-d="${x.date}" data-sug-t="${minToHm(x.start)}">${dd.getMonth()+1}/${dd.getDate()}(${W[dd.getDay()]}) ${minToHm(x.start)}</span>`; }).join('') : '<span style="font-size:12px; opacity:.6;">정규 수업 시간대 중 2주 안에 빈 시간이 없어요</span>'; })()}</div></div>`) : ''}

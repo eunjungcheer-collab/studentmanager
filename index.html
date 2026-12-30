@@ -696,6 +696,10 @@
     </div>
     <label>객관식 시험</label>
     <input type="number" id="quizScore" placeholder="점수 입력 (예: 85)">
+    <div style="display:flex; gap:6px; align-items:center; margin-top:6px;">
+      <input type="text" id="quizRange" placeholder="시험 범위 (선택)" style="flex:1; margin:0;">
+      <button type="button" class="btn ghost sm" id="quizRangePrev" style="flex:none; padding:3px 8px; font-size:12px;">지난 진도로</button>
+    </div>
     <div id="retestBox" style="display:none; margin-top:8px; padding:10px 12px; border-radius:12px; background:#FFF4F0; border:1px solid #F5C6B8;">
       <details id="retestDrawer">
       <summary style="cursor:pointer; list-style:none; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:14px; color:#B4532A;">
@@ -2781,6 +2785,7 @@ function resetRecordForm(){
   conceptResult = '';
   renderConceptToggle();
   document.getElementById('quizScore').value = '';
+  document.getElementById('quizRange').value = '';
   try{ lowScoreMode = localStorage.getItem('lowScoreMode') || 'show'; }catch(e){ lowScoreMode = 'show'; }
   quizPassSuffix = '';
   setRetest(false, '', false);
@@ -2846,7 +2851,7 @@ function selectStudent(name){
     document.getElementById('commonNoticeText').value = existing['알림장내용'] || '';
     conceptResult = existing['개념암기결과'] || '';
     renderConceptToggle();
-    { const q = parseQuiz(existing['객관식점수']); quizPassSuffix = q.passed ? ' 통과' + (q.passScore ? ' ' + q.passScore : '') : ''; document.getElementById('quizScore').value = q.score; lowScoreMode = q.hidden ? 'hide' : 'show'; setRetest(q.retest, q.date, !!q.score); }
+    { const q = parseQuiz(existing['객관식점수']); document.getElementById('quizRange').value = q.range || ''; quizPassSuffix = q.passed ? ' 통과' + (q.passScore ? ' ' + q.passScore : '') : ''; document.getElementById('quizScore').value = q.score; lowScoreMode = q.hidden ? 'hide' : 'show'; setRetest(q.retest, q.date, !!q.score); }
     document.getElementById('absentDate').value = toDateInputValue(existing['결석일자']);
     document.getElementById('makeupDate').value = toDateInputValue(existing['보강일자']);
     document.getElementById('makeupTime').value = toTimeInputValue(existing['보강시간']);
@@ -3546,14 +3551,21 @@ function buildNoticeContent(){
 // 알림장에 보강 안내: 이 기록에 넣은 보강 + 이미 잡혀 있는 앞으로 2주 안의 보강
 function makeupNoticeLine(){
   if(!form.student) return '';
+  const t = upcomingMakeupText(form.student.이름, true);
+  return t ? `${t} 보강이 있습니다.` : '';
+}
+// 앞으로 2주 안 보강 "12/28(월) 19:00, 12/30(수)" (withForm: 지금 입력 중인 보강도 포함)
+function upcomingMakeupText(name, withForm){
   const W = ['일','월','화','수','목','금','토'], today = todayStr();
   const lim = dateKeyOf(new Date(Date.now() + 14*864e5));
   const fmt = (d, t) => { const x = new Date(d + 'T00:00:00'); return `${x.getMonth()+1}/${x.getDate()}(${W[x.getDay()]})${t ? ' ' + t : ''}`; };
   const map = {};
-  const fd = (document.getElementById('makeupDate') || {}).value, ft = (document.getElementById('makeupTime') || {}).value;
-  if(fd && fd >= today) map[fd] = ft || '';
+  if(withForm){
+    const fd = (document.getElementById('makeupDate') || {}).value, ft = (document.getElementById('makeupTime') || {}).value;
+    if(fd && fd >= today) map[fd] = ft || '';
+  }
   (DATA.records || []).forEach(r => {
-    if(r['학생이름'] !== form.student.이름) return;
+    if(r['학생이름'] !== name) return;
     const d = toDateInputValue(r['보강일자']);
     if(!d || d <= today || d > lim) return;
     if((DATA.attendance || []).some(x => x.name === r['학생이름'] && x.date === d && x.status === '결석')) return;
@@ -3561,8 +3573,7 @@ function makeupNoticeLine(){
     if(!(d in map) || (!map[d] && t)) map[d] = /^\d\d:\d\d$/.test(t) ? t : '';
   });
   const ks = Object.keys(map).sort();
-  if(!ks.length) return '';
-  return `${ks.map(d => fmt(d, map[d])).join(', ')} 보강이 있습니다.`;
+  return ks.map(d => fmt(d, map[d])).join(', ');
 }
 function updateCopyPreview(){
   setIfNotFocused('copy_book', (form.lesson ? bookNameAll() : form.book) || '교재를 선택하면 여기 채워집니다');
@@ -3594,6 +3605,12 @@ function fmtMD(d){ const m = String(d||'').match(/(\d{4})-(\d{2})-(\d{2})/); ret
 // 80점 미만 점수 공개: 기록마다 선택 ('show' | 'hide'), 새 기록은 지난번 선택으로 시작
 var lowScoreMode = 'show';
 try{ lowScoreMode = localStorage.getItem('lowScoreMode') || 'show'; }catch(e){}
+document.getElementById('quizRangePrev').addEventListener('click', ()=>{
+  if(!form.student){ toast('학생을 먼저 선택해주세요'); return; }
+  const v = prevLessonFor(form.student.이름);
+  if(!v){ toast('지난 수업 진도를 찾지 못했어요'); return; }
+  document.getElementById('quizRange').value = v;
+});
 function quizNoticeText(qs){
   const n = parseFloat(qs), low = !isNaN(n) && n < RETEST_CUT;
   if(low && lowScoreMode === 'hide'){
@@ -3618,17 +3635,24 @@ function retestText(){
 function quizCell(){
   const qs = document.getElementById('quizScore').value.trim();
   if(!qs) return qs;
+  const rv = (document.getElementById('quizRange') || {}).value;
+  const rgs = rv && rv.trim() ? ' 범위[' + rv.trim().replace(/[\[\]]/g, '') + ']' : '';
+  return quizCellBase(qs) + rgs;
+}
+function quizCellBase(qs){
   if(retestOn && quizPassSuffix){ const d0 = document.getElementById('retestDate').value; return qs + ' 재시험' + (d0 ? ' ' + d0 : '') + (lowScoreMode === 'hide' ? ' 비공개' : '') + quizPassSuffix; }
   if(!retestOn) return (lowScoreMode === 'hide' && parseFloat(qs) < RETEST_CUT) ? qs + ' 비공개' : qs;
   const d = document.getElementById('retestDate').value;
   return qs + ' 재시험' + (d ? ' ' + d : '') + (lowScoreMode === 'hide' ? ' 비공개' : '');
 }
 function parseQuiz(v){
-  const t = String(v == null ? '' : v).trim();
+  let t = String(v == null ? '' : v).trim();
+  const rg = t.match(/범위\[([^\]]*)\]/);
+  if(rg) t = t.replace(rg[0], ' ').trim();
   const n = t.match(/^-?\d+(\.\d+)?/);
   const d = t.match(/\d{4}-\d{2}-\d{2}/);
   const ps = t.match(/통과(?:\s*(\d+(?:\.\d+)?))?/);
-  return { score: n ? n[0] : '', retest: /재시험/.test(t), date: d ? d[0] : '', hidden: /비공개/.test(t), passed: !!ps, passScore: ps && ps[1] ? ps[1] : '' };
+  return { score: n ? n[0] : '', retest: /재시험/.test(t), date: d ? d[0] : '', hidden: /비공개/.test(t), passed: !!ps, passScore: ps && ps[1] ? ps[1] : '', range: rg ? rg[1].trim() : '' };
 }
 function buildQuizCell(q){
   if(!q.score) return '';
@@ -3636,7 +3660,22 @@ function buildQuizCell(q){
   if(q.retest) t += ' 재시험' + (q.date ? ' ' + q.date : '');
   if(q.hidden) t += ' 비공개';
   if(q.retest && q.passed) t += ' 통과' + (q.passScore ? ' ' + q.passScore : '');
+  if(q.range) t += ' 범위[' + String(q.range).replace(/[\[\]]/g, '') + ']';
   return t;
+}
+// 시험 범위: 적어 둔 범위, 없으면 그 기록 바로 전 수업의 진도 (시험은 보통 지난 시간 내용이라서)
+function quizRangeOf(r){
+  const q = parseQuiz(r['객관식점수']);
+  if(q.range) return { text: q.range, guess: false };
+  const d = String(r['작성일시']).slice(0,19);
+  const prev = (DATA.records || []).filter(x => x['학생이름'] === r['학생이름'] && !isScheduleOnly(x) && x['오늘진도'] && String(x['작성일시']).slice(0,19) < d)
+    .sort((a,b)=> String(b['작성일시']).localeCompare(String(a['작성일시'])))[0];
+  return prev ? { text: prev['오늘진도'], guess: true } : { text: '', guess: true };
+}
+function prevLessonFor(name){
+  const prev = (DATA.records || []).filter(x => x['학생이름'] === name && !isScheduleOnly(x) && x['오늘진도'] && recDate(x) < todayStr())
+    .sort((a,b)=> String(b['작성일시']).localeCompare(String(a['작성일시'])))[0];
+  return prev ? prev['오늘진도'] : '';
 }
 var quizPassSuffix = '';   // 이미 재시험 통과한 기록을 다시 저장해도 통과 표시가 남게
 function fmtQuiz(v){
@@ -3849,6 +3888,7 @@ document.getElementById('shareBtn').addEventListener('click', async ()=>{
   if(absent) lines.push(`결석일자: ${absent}${timeRangeText(document.getElementById('absentTime').value, document.getElementById('absentEndTime').value)}`);
   const mct = document.getElementById('makeupClassTime').value;
   if(makeD || makeT) lines.push(`보강일정: ${makeD}${timeRangeText(makeT, document.getElementById('makeupEndTime').value)}${mct ? ` (수업 ${mct}~${document.getElementById('makeupClassEndTime').value}, 나머지 테스트)` : ''}`);
+  { const others = upcomingMakeupText(form.student.이름, false); if(others && !(makeD && others.split(', ').length === 1 && others.startsWith(fmtMD(makeD)))) lines.push(`${makeD ? '그 밖의 보강' : '보강 일정'}: ${others}`); }
   const text = lines.join('\n');
   await copyText(text);
 });
@@ -3888,7 +3928,8 @@ function shareTextFor(studentName){
   const lessonName = form.lesson ? lessonNameAll() : lessonSearch.value.trim();
   const bl = lessonBooks().length > 1 ? lessonName : [form.book, lessonName].filter(Boolean).join(' ');
   const hw = document.getElementById('homeworkText').value.trim();
-  return { bl, hw, text: [`학생: ${studentName}`, `교재&진도: ${bl}`, `오늘 과제: ${hw}`].join('\n') };
+  const mk = upcomingMakeupText(studentName, false);
+  return { bl, hw, text: [`학생: ${studentName}`, `교재&진도: ${bl}`, `오늘 과제: ${hw}`].concat(mk ? [`보강 일정: ${mk}`] : []).join('\n') };
 }
 
 // ---------------- 결석/보강 일정 캘린더 연동 ----------------
@@ -6703,7 +6744,8 @@ function renderRetestPanel(){
     <div style="margin-top:8px;">${list.map((x,i)=>{
       const d = x.q.date, tag = !d ? '<span style="opacity:.6;">날짜 미정</span>' : d < today ? `<b style="color:#c0392b;">${fmtMD(d)} 지남</b>` : d === today ? '<b style="color:#B4532A;">오늘</b>' : fmtMD(d);
       return `<div data-rt-name="${escapeHtml(x.r['학생이름'])}" style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding:7px 0; border-top:1px solid rgba(0,0,0,.06); border-radius:6px; transition:background .4s;">
-        <span style="min-width:0; flex:1;"><b>${escapeHtml(x.r['학생이름'])}</b> <span style="font-size:12.5px; opacity:.75;">${fmtMD(String(x.r['작성일시']).slice(0,10))} ${escapeHtml(x.r['오늘진도']||'')} · ${x.q.score}점</span> · 재시험 ${tag}</span>
+        <span style="min-width:0; flex:1;"><b>${escapeHtml(x.r['학생이름'])}</b> <span style="font-size:12.5px; opacity:.75;">${fmtMD(String(x.r['작성일시']).slice(0,10))} 시험 · ${x.q.score}점</span> · 재시험 ${tag}
+          <div style="font-size:12.5px; margin-top:2px;">📖 범위: ${(()=>{ const g = quizRangeOf(x.r); return g.text ? escapeHtml(g.text) + (g.guess ? ' <span style="opacity:.6;">(지난 수업 진도)</span>' : '') : '<span style="opacity:.6;">미정</span>'; })()} <button type="button" class="btn ghost sm" data-rt-range="${i}" style="padding:0 6px; font-size:11.5px;">범위 고치기</button></div></span>
         <button class="btn sm teal" data-rt-pass="${i}">통과</button><button class="btn sm" data-rt-again="${i}">다시</button></div>`;
     }).join('')}
     ${canMarkRetest() ? '' : '<p class="hint" style="margin:6px 0 0;">지금은 이 기기에만 기억돼요. Apps Script를 새 버전으로 배포하면 모든 기기에 같이 남아요.</p>'}</div></details>`;
@@ -6721,6 +6763,13 @@ function renderRetestPanel(){
     const sc = prompt(`${x.r['학생이름']} 재시험 점수 (비워도 돼요)`, '');
     if(sc === null) return;
     setCell(x, Object.assign({}, x.q, { passed:true, passScore: (sc.match(/\d+(\.\d+)?/)||[''])[0] }), `${x.r['학생이름']} 재시험 통과로 표시했어요`);
+  }));
+  box.querySelectorAll('[data-rt-range]').forEach(b=>b.addEventListener('click', ()=>{
+    const x = list[+b.dataset.rtRange];
+    const v = prompt(`${x.r['학생이름']} 재시험 범위 (예: 2단원 2-3 ~ 2-4)`, quizRangeOf(x.r).text || '');
+    if(v === null) return;
+    if(!canMarkRetest()){ toast('범위 저장은 서버 새 버전에서 돼요'); return; }
+    setCell(x, Object.assign({}, x.q, { range: v.trim() }), `${x.r['학생이름']} 재시험 범위를 저장했어요`);
   }));
   box.querySelectorAll('[data-rt-again]').forEach(b=>b.addEventListener('click', ()=>{
     const x = list[+b.dataset.rtAgain];

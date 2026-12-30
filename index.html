@@ -2456,10 +2456,22 @@ function itemsClash(a, b){
   if(joinsRegular(a, b) || joinsRegular(b, a)) return false;
   return a.start < b.end && b.start < a.end;
 }
+// 결석한 학생 혼자 듣는 수업 칸은 결석 칸으로 대신 (같은 시간에 수업·결석이 둘 다 뜨지 않게)
+// 여러 명이 듣는 수업은 그대로 둠 (다른 학생은 수업함)
+function hideAbsentClasses(items){
+  const abs = items.filter(it => it.kind === 'absent');
+  if(!abs.length) return items;
+  return items.filter(it => {
+    if(!(it.kind === 'class' || it.kind === 'test' || it.kind === 'addtest')) return true;
+    const ns = namesInLabel(it.label).names;
+    if(ns.length !== 1) return true;
+    return !abs.some(a => namesInLabel(a.label).names.includes(ns[0]) && a.start < it.end && it.start < a.end);
+  });
+}
 function renderDaySchedule(){
   const box = document.getElementById('daySchedule');
   if(!box || !dayDetailDate) return;
-  const items = getDaySchedule(dayDetailDate);
+  const items = hideAbsentClasses(getDaySchedule(dayDetailDate));
   const dow = new Date(dayDetailDate + 'T00:00:00').getDay();
   const holiday = getHolidayName(dayDetailDate);
   let html = `<div style="padding:10px 12px; background:var(--violet-soft); border-radius:8px; font-size:13px;">
@@ -4359,7 +4371,7 @@ function renderWeekView(){
   const todayKey = todayStr();
   const perDay = days.map(d=>{
     const key = dateKeyOf(d);
-    const timed = getDaySchedule(key).map(x=>({...x}));
+    const timed = hideAbsentClasses(getDaySchedule(key).map(x=>({...x})));
     for(let i=timed.length-1;i>=0;i--){
       const t = timed[i];
       if(!(t.added && t.kind === 'class')) continue;
